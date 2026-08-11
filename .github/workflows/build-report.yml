@@ -1,0 +1,47 @@
+name: build-research-report
+
+on:
+  repository_dispatch:
+    types: [build-report]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y pandoc fonts-noto-cjk
+          pip install --quiet markdown weasyprint
+
+      - name: Fetch research report data
+        run: |
+          python scripts/fetch_report.py "${{ github.event.client_payload.research_id }}"
+        env:
+          RESEARCH_API_BASE: ${{ vars.RESEARCH_API_BASE || 'https://github-circleci-telegram-gateway.ztong1182.workers.dev' }}
+
+      - name: Build HTML & PDF artifacts
+        run: |
+          pandoc report.md -o report.html --standalone --metadata title="研究项目报告" || true
+          pandoc report.md -o report.pdf --pdf-engine=weasyprint --variable mainfont="Noto Sans CJK SC" 2>/dev/null || echo "PDF build skipped (weasyprint unavailable)"
+
+      - name: Deliver artifacts to gateway
+        run: |
+          curl -s -X POST "https://collab.axymorrsen.cc/news/api/research/${{ github.event.client_payload.research_id }}/artifact" \
+            -H "Authorization: Bearer ${{ secrets.RESEARCH_DELIVERY_TOKEN }}" \
+            -F "project_name=${{ github.event.client_payload.project_name }}" \
+            -F "file=@report.md" \
+            -F "file=@report.html" \
+            -F "file=@report.pdf" || echo "delivery failed (files may be missing)"
+
+      - name: Upload artifacts (fallback)
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: research-report
+          path: |
+            report.md
+            report.html
+            report.pdf
+          if-no-files-found: ignore
