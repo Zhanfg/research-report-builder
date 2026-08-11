@@ -1,0 +1,38 @@
+# research-report-builder
+
+研究项目报告构建器 — 由 CircleCI 自动生成研究文档(Markdown / HTML / PDF)产物。
+
+## 触发方式
+
+由 Telegram 网关 Worker 通过 CircleCI API 触发:
+
+```text
+POST https://circleci.com/api/v2/project/gh/<owner>/<repo>/pipeline
+Authorization: Bearer <CIRCLECI_API_TOKEN>
+Content-Type: application/json
+
+{ "branch": "main", "parameters": { "research_id": 123 } }
+```
+
+pipeline 参数 `research_id` 传入 `scripts/fetch_report.py`,从网关 Worker 拉取研究详情与三角色辩论记录,生成 `report.md`,再用 pandoc + weasyprint 产出 HTML 与 PDF。
+
+## 部署步骤
+
+1. 新建 GitHub 仓库(如 `limbweave-lab/research-report-builder`),推送本目录内容
+2. CircleCI 项目设置中打开该项目,设置环境变量:
+   - `RESEARCH_API_BASE`(可选,默认 https://github-circleci-telegram-gateway.ztong1182.workers.dev)
+3. 在网关 Worker 配置(Cloudflare Secrets)添加:
+   - `CIRCLECI_API_TOKEN` — CircleCI 个人 API token 或项目 token
+   - `CIRCLECI_RESEARCH_PROJECT` — 如 `limbweave-lab/research-report-builder`
+4. 在 CircleCI 项目中配置 outbound webhook 指向网关:
+   - URL: `https://collab.axymorrsen.cc/webhook/circleci`
+   - 签名 secret 与 Worker 的 `CIRCLECI_WEBHOOK_SECRETS_JSON` 中该项目的值一致
+   - 事件: `workflow-completed`、`job-completed`
+
+完成后,资讯中心研究详情页点「生成文档」→ CI 构建 → 产物通过 bot 私聊发送给提交者。
+
+## 产物
+
+- `research-report.md` — 权威文本
+- `research-report.html` — 独立 HTML
+- `research-report.pdf` — PDF(weasyprint 可用时)

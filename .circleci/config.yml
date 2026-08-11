@@ -1,0 +1,42 @@
+version: 2.1
+
+parameters:
+  research_id:
+    type: integer
+    default: 0
+
+jobs:
+  build-report:
+    docker:
+      - image: cimg/python:3.11
+    steps:
+      - checkout
+      - run:
+          name: Install dependencies
+          command: |
+            sudo apt-get update && sudo apt-get install -y pandoc fonts-noto-cjk
+            pip install --quiet markdown weasyprint
+      - run:
+          name: Fetch research report data
+          command: |
+            python scripts/fetch_report.py << pipeline.parameters.research_id >>
+      - run:
+          name: Build HTML & PDF artifacts
+          command: |
+            pandoc report.md -o report.html --standalone --metadata title="研究项目报告" -c assets/style.css 2>/dev/null || pandoc report.md -o report.html --standalone --metadata title="研究项目报告"
+            pandoc report.md -o report.pdf --pdf-engine=weasyprint --variable mainfont="Noto Sans CJK SC" 2>/dev/null || echo "PDF build skipped (weasyprint unavailable)"
+      - store_artifacts:
+          path: report.md
+          destination: research-report.md
+      - store_artifacts:
+          path: report.html
+          destination: research-report.html
+      - store_artifacts:
+          path: report.pdf
+          destination: research-report.pdf
+
+workflows:
+  version: 2
+  build:
+    jobs:
+      - build-report
