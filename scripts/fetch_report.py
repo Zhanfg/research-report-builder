@@ -23,7 +23,8 @@ def main() -> int:
     base = os.environ.get("RESEARCH_API_BASE", "https://github-circleci-telegram-gateway.ztong1182.workers.dev").rstrip("/")
 
     import urllib.request
-    with urllib.request.urlopen(f"{base}/news/api/research/{rid}", timeout=30) as resp:
+    req = urllib.request.Request(f"{base}/news/api/research/{rid}", headers={"User-Agent": "research-report-builder/1.0", "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     if not data.get("ok"):
         print(f"API error: {data.get('error', 'unknown')}", file=sys.stderr)
