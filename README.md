@@ -1,6 +1,8 @@
 # research-report-builder
 
-研究项目报告构建器 — 由 CircleCI 自动生成研究文档(Markdown / HTML / PDF)产物。
+研究项目报告构建器 — 由 GitHub Actions(公开仓库,免费无限额度)自动生成研究文档(Markdown / HTML / PDF)产物,并回传网关私聊发送给提交者。
+
+> 仓库为 **public**:公开仓库的 GitHub Actions 免费且无额度限制(原 private 仓库 Actions 额度已用完)。
 
 ## 触发方式
 
