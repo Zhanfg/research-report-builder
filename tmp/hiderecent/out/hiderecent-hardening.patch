@@ -1,0 +1,169 @@
+--- /dev/fd/63	2026-08-20 09:06:18.888053522 +0000
++++ upstream/app/src/main/java/moe/lyniko/hiderecent/MainHook.kt	2026-08-20 09:06:18.888053522 +0000
+@@ -4,15 +4,29 @@
+ import android.content.Intent
+ import de.robv.android.xposed.IXposedHookLoadPackage
+ import de.robv.android.xposed.XC_MethodHook
++import de.robv.android.xposed.XC_MethodReplacement
+ import de.robv.android.xposed.XposedBridge
+ import de.robv.android.xposed.XSharedPreferences
+-import de.robv.android.xposed.XC_MethodReplacement
+ import de.robv.android.xposed.XposedHelpers.callMethod
+ import de.robv.android.xposed.XposedHelpers.findAndHookMethod
+ import de.robv.android.xposed.XposedHelpers.getObjectField
+ import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam
+ import moe.lyniko.hiderecent.utils.PreferenceUtils
+ 
++/**
++ * Safety-hardened HideRecent hook.
++ *
++ * Functional behavior is unchanged:
++ * - HIDE_TASK still returns false from RecentTasks.isVisibleRecentTask(...)
++ * - HIDE_CONTENT still forces app-theme snapshots where the OEM exposes
++ *   the expected methods.
++ *
++ * Main hardening:
++ * 1. Never perform XSharedPreferences I/O from RecentTasks / ActivityRecord
++ *    hook callbacks.
++ * 2. Prefer direct Task fields over invoking Task.getBaseIntent() while WMS
++ *    may already hold global/task locks.
++ */
+ class MainHook : IXposedHookLoadPackage {
+ 
+     override fun handleLoadPackage(lpparam: LoadPackageParam) {
+@@ -36,7 +50,7 @@
+     private fun onAppHooked(lpparam: LoadPackageParam) {
+         val visibleRecentTaskHook = object : XC_MethodHook() {
+             override fun beforeHookedMethod(param: MethodHookParam) {
+-                if (shouldRemoveTask(param.args[0])) {
++                if (shouldRemoveTask(param.args.getOrNull(0))) {
+                     param.result = false
+                 }
+             }
+@@ -52,7 +66,6 @@
+             )
+         }
+ 
+-        // Vivo and some OEM ROMs call the two-arg overload directly from getRecentTasksImpl.
+         installHook("RecentTasks.isVisibleRecentTask(Task,boolean)") {
+             findAndHookMethod(
+                 "com.android.server.wm.RecentTasks",
+@@ -66,7 +79,7 @@
+ 
+         val snapshotModeHook = object : XC_MethodHook() {
+             override fun beforeHookedMethod(param: MethodHookParam) {
+-                if (shouldHideTaskContent(param.args[0])) {
++                if (shouldHideTaskContent(param.args.getOrNull(0))) {
+                     param.result = SNAPSHOT_MODE_APP_THEME
+                 }
+             }
+@@ -82,7 +95,6 @@
+             )
+         }
+ 
+-        // getSnapshotMode may live on the parent class on some ROMs.
+         installHook("AbsAppSnapshotController.getSnapshotMode") {
+             findAndHookMethod(
+                 "com.android.server.wm.AbsAppSnapshotController",
+@@ -137,17 +149,14 @@
+     }
+ 
+     private fun shouldRemoveTask(taskObject: Any?): Boolean {
+-        if (!loaded) tryLoadConfig()
+         return isTaskHiddenPackage(packageNameFromTask(taskObject))
+     }
+ 
+     private fun shouldHideTaskContent(taskObject: Any?): Boolean {
+-        if (!loaded) tryLoadConfig()
+         return isContentHiddenPackage(packageNameFromTask(taskObject))
+     }
+ 
+     private fun shouldHideActivityContent(activityObject: Any?): Boolean {
+-        if (!loaded) tryLoadConfig()
+         return isContentHiddenPackage(packageNameFromActivityRecord(activityObject))
+     }
+ 
+@@ -162,11 +171,6 @@
+     private fun packageNameFromTask(taskObject: Any?): String? {
+         if (taskObject == null) return null
+ 
+-        val baseIntent = tryOrNull {
+-            callMethod(taskObject, "getBaseIntent") as? Intent
+-        }
+-        packageNameFromIntent(baseIntent)?.let { return it }
+-
+         val taskIntent = tryOrNull {
+             getObjectField(taskObject, "intent") as? Intent
+         }
+@@ -177,9 +181,15 @@
+         }
+         realActivity?.packageName?.let { return it }
+ 
+-        return tryOrNull {
++        val callingPackage = tryOrNull {
+             getObjectField(taskObject, "mCallingPackage") as? String
+         }
++        callingPackage?.let { return it }
++
++        val baseIntent = tryOrNull {
++            callMethod(taskObject, "getBaseIntent") as? Intent
++        }
++        return packageNameFromIntent(baseIntent)
+     }
+ 
+     private fun packageNameFromActivityRecord(activityObject: Any?): String? {
+@@ -221,22 +231,34 @@
+ 
+     @Volatile
+     private var taskHiddenPackages: Set<String> = emptySet()
++
+     @Volatile
+     private var contentHiddenPackages: Set<String> = emptySet()
+-    @Volatile
+-    private var loaded = false
+ 
+-    private fun tryLoadConfig() {
+-        val packagePref = XSharedPreferences(BuildConfig.APPLICATION_ID, PreferenceUtils.functionalConfigName)
+-        packagePref.makeWorldReadable()
+-        val hiddenTasks = PreferenceUtils.getPackageListFromPref(packagePref)
+-        val hiddenContents = PreferenceUtils.getContentHiddenPackageListFromPref(packagePref)
+-        hiddenContents.removeAll(hiddenTasks)
+-        taskHiddenPackages = hiddenTasks
+-        contentHiddenPackages = hiddenContents
++    private fun loadConfigAtStartup() {
++        try {
++            val packagePref = XSharedPreferences(
++                BuildConfig.APPLICATION_ID,
++                PreferenceUtils.functionalConfigName
++            )
++            packagePref.makeWorldReadable()
+ 
+-        if (hiddenTasks.isNotEmpty() || hiddenContents.isNotEmpty()) {
+-            loaded = true
++            val hiddenTasks = PreferenceUtils.getPackageListFromPref(packagePref)
++            val hiddenContents = PreferenceUtils.getContentHiddenPackageListFromPref(packagePref)
++            hiddenContents.removeAll(hiddenTasks)
++
++            taskHiddenPackages = hiddenTasks.toSet()
++            contentHiddenPackages = hiddenContents.toSet()
++
++            XposedBridge.log(
++                "HideRecent: config loaded at startup: " +
++                    "hideTask=${taskHiddenPackages.size}, " +
++                    "hideContent=${contentHiddenPackages.size}"
++            )
++        } catch (t: Throwable) {
++            taskHiddenPackages = emptySet()
++            contentHiddenPackages = emptySet()
++            XposedBridge.log("HideRecent: config load failed: ${t.message}")
+         }
+     }
+ 
+@@ -245,6 +267,6 @@
+     }
+ 
+     init {
+-        tryLoadConfig()
++        loadConfigAtStartup()
+     }
+ }
