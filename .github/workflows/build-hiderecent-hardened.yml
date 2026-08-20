@@ -1,0 +1,76 @@
+name: Build HideRecent hardened APK
+
+on:
+  push:
+    branches:
+      - build/hiderecent-2.1.2-hardened-20260820
+    paths:
+      - 'tmp/hiderecent/**'
+      - '.github/workflows/build-hiderecent-hardened.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout build carrier branch
+        uses: actions/checkout@v4
+
+      - name: Checkout HideRecent v2.1.2
+        uses: actions/checkout@v4
+        with:
+          repository: Young-Lord/hideRecent
+          ref: v2.1.2
+          path: upstream
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+          cache-dependency-path: upstream/**/*.gradle*
+
+      - name: Apply hardened MainHook
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp tmp/hiderecent/MainHook_hardened_v2.1.2.kt \
+            upstream/app/src/main/java/moe/lyniko/hiderecent/MainHook.kt
+          diff -u \
+            <(git -C upstream show HEAD:app/src/main/java/moe/lyniko/hiderecent/MainHook.kt) \
+            upstream/app/src/main/java/moe/lyniko/hiderecent/MainHook.kt \
+            > hiderecent-hardening.patch || true
+
+      - name: Build debug APK
+        working-directory: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --stacktrace --no-daemon
+
+      - name: Collect artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          APK="$(find upstream/app/build/outputs/apk/debug -type f -name '*.apk' | head -n 1)"
+          test -n "$APK"
+          cp "$APK" out/HideRecent-2.1.2-hardened-debug.apk
+          cp hiderecent-hardening.patch out/hiderecent-hardening.patch
+          sha256sum out/HideRecent-2.1.2-hardened-debug.apk | tee out/SHA256SUMS.txt
+          ls -lh out
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: HideRecent-2.1.2-hardened-apk
+          path: out/
+          if-no-files-found: error
+          retention-days: 1
