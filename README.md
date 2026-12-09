@@ -22,7 +22,7 @@ pipeline 参数 `research_id` 传入 `scripts/fetch_report.py`,从网关 Worker 
 
 1. 新建 GitHub 仓库(如 `limbweave-lab/research-report-builder`),推送本目录内容
 2. CircleCI 项目设置中打开该项目,设置环境变量:
-   - `RESEARCH_API_BASE`(可选,默认 https://github-circleci-telegram-gateway.ztong1182.workers.dev)
+   - `RESEARCH_API_BASE`(可选,默认 the gateway URL configured via `RESEARCH_API_BASE`)
 3. 在网关 Worker 配置(Cloudflare Secrets)添加:
    - `CIRCLECI_API_TOKEN` — CircleCI 个人 API token 或项目 token
    - `CIRCLECI_RESEARCH_PROJECT` — 如 `limbweave-lab/research-report-builder`
