@@ -19,7 +19,7 @@ jobs:
         run: |
           python scripts/fetch_report.py "${{ github.event.client_payload.research_id }}"
         env:
-          RESEARCH_API_BASE: ${{ vars.RESEARCH_API_BASE || 'https://github-circleci-telegram-gateway.ztong1182.workers.dev' }}
+          RESEARCH_API_BASE: ${{ vars.RESEARCH_API_BASE }}
 
       - name: Build HTML & PDF artifacts
         run: |
