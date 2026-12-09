@@ -20,7 +20,7 @@ def main() -> int:
         print("usage: fetch_report.py <research_id>", file=sys.stderr)
         return 1
     rid = sys.argv[1]
-    base = os.environ.get("RESEARCH_API_BASE", "https://github-circleci-telegram-gateway.ztong1182.workers.dev").rstrip("/")
+    base = os.environ.get("RESEARCH_API_BASE", "").rstrip("/")
 
     import urllib.request
     req = urllib.request.Request(f"{base}/news/api/research/{rid}", headers={"User-Agent": "research-report-builder/1.0", "Accept": "application/json"})
