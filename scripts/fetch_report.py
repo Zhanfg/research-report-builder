@@ -3,7 +3,7 @@
 
 Usage: python fetch_report.py <research_id>
 Environment:
-  RESEARCH_API_BASE   worker base URL (default: https://github-circleci-telegram-gateway.ztong1182.workers.dev)
+  RESEARCH_API_BASE   worker base URL (required, no default)
 """
 import json
 import os
