@@ -24,6 +24,16 @@ PHASE_LABELS = {
     "resolution": "认知裁决",
 }
 
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+READ_CHUNK_SIZE = 64 * 1024
+MAX_DISCUSSIONS = 50
+MAX_DISCUSSION_CHARS = 20000
+MAX_NOTES_CHARS = 20000
+TRUNCATION_MARKER = "…（已截断）"
+
+_WHITESPACE_CONTROL_RE = re.compile(r"[\s\x00-\x1f\x7f-\x9f]+")
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
 
 class ReportError(Exception):
     """A user-facing error that should be printed without a traceback."""
@@ -44,6 +54,47 @@ def esc_md(text: str) -> str:
         .replace(">", "\\>")
         .replace("|", "\\|")
     )
+
+
+def _collapse_whitespace(text: str) -> str:
+    """Collapse all whitespace and control characters to single spaces."""
+    collapsed = _WHITESPACE_CONTROL_RE.sub(
+        " ", str(text if text is not None else "")
+    )
+    return collapsed.strip()
+
+
+def one_line(text: str) -> str:
+    """Normalize untrusted text to a single escaped markdown line."""
+    return esc_md(_collapse_whitespace(text))
+
+
+def _strip_control_chars(text: str) -> str:
+    """Remove control characters from body text, preserving newlines and tabs."""
+    return _CONTROL_CHARS_RE.sub("", str(text if text is not None else ""))
+
+
+def clip_body_text(text: str, limit: int) -> str:
+    """Strip control characters and truncate body text with a visible marker."""
+    cleaned = _strip_control_chars(text)
+    if len(cleaned) > limit:
+        return cleaned[:limit] + TRUNCATION_MARKER
+    return cleaned
+
+
+def safe_url(value: str):
+    """Return an escaped http(s) URL with a host, or None if it is unsafe."""
+    text = _collapse_whitespace(value)
+    if not text:
+        return None
+    try:
+        parts = urllib.parse.urlsplit(text)
+        host = parts.hostname
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or not host:
+        return None
+    return esc_md(text)
 
 
 def validate_research_id(value: str) -> int:
@@ -83,7 +134,22 @@ def validate_base(raw: str) -> str:
     return base.rstrip("/")
 
 
-def fetch_json(url: str) -> object:
+def _read_bounded(resp, limit: int) -> bytes:
+    """Read a response in chunks, rejecting bodies above the byte limit."""
+    chunks = []
+    total = 0
+    while True:
+        chunk = resp.read(READ_CHUNK_SIZE)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > limit:
+            raise ReportError(f"response exceeds {limit} byte limit")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def fetch_json(url: str, opener=None) -> object:
     """Fetch and decode a JSON response, translating failures to ReportError."""
     req = urllib.request.Request(
         url,
@@ -92,9 +158,10 @@ def fetch_json(url: str) -> object:
             "Accept": "application/json",
         },
     )
+    open_url = opener or urllib.request.urlopen
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            raw = resp.read()
+        with open_url(req, timeout=30) as resp:
+            raw = _read_bounded(resp, MAX_RESPONSE_BYTES)
     except urllib.error.HTTPError as exc:
         raise ReportError(f"HTTP error {exc.code}: {exc.reason}") from exc
     except urllib.error.URLError as exc:
@@ -122,41 +189,47 @@ def render_report(data: dict) -> str:
 
     r = research
     lines = [
-        f"# 研究项目：{esc_md(r.get('project_name'))}",
+        f"# 研究项目：{one_line(r.get('project_name'))}",
         "",
-        f"- 提交人：{esc_md(r.get('user_name') or '匿名')}",
-        f"- 提交时间：{esc_md(str(r.get('created_at') or '')[:16])}",
-        f"- 状态：{esc_md(r.get('status') or 'pending')}",
+        f"- 提交人：{one_line(r.get('user_name') or '匿名')}",
+        f"- 提交时间：{one_line(str(r.get('created_at') or '')[:16])}",
+        f"- 状态：{one_line(r.get('status') or 'pending')}",
     ]
-    if r.get("project_url"):
-        lines.append(f"- 链接：{esc_md(r['project_url'])}")
+    project_url = safe_url(r.get("project_url"))
+    if project_url:
+        lines.append(f"- 链接：{project_url}")
     if r.get("source"):
-        lines.append(f"- 来源：{esc_md(r['source'])}")
+        lines.append(f"- 来源：{one_line(r['source'])}")
     if r.get("notes"):
-        lines += ["", "## 研究目标", esc_md(r["notes"])]
+        notes = clip_body_text(r["notes"], MAX_NOTES_CHARS)
+        lines += ["", "## 研究目标", esc_md(notes)]
 
     discussions = [d for d in discussions if isinstance(d, dict)]
     if discussions:
         lines += ["", "## 三角色辩论记录", ""]
-        for d in discussions:
+        for d in discussions[:MAX_DISCUSSIONS]:
             persona = d.get("persona")
             p = (
                 PERSONA_NAMES[persona]
                 if isinstance(persona, str) and persona in PERSONA_NAMES
-                else esc_md(" ".join(str(persona if persona is not None else "?").split()))
+                else one_line(persona if persona is not None else "?")
             )
             phase = d.get("phase")
             ph = (
                 PHASE_LABELS[phase]
                 if isinstance(phase, str) and phase in PHASE_LABELS
-                else esc_md(" ".join(str(phase if phase is not None else "?").split()))
+                else one_line(phase if phase is not None else "?")
             )
+            content = clip_body_text(d.get("content", ""), MAX_DISCUSSION_CHARS)
             lines += [
                 f"### {p} · {ph}",
                 "",
-                esc_md(d.get("content", "")) or "（无内容）",
+                esc_md(content) or "（无内容）",
                 "",
             ]
+        remaining = len(discussions) - MAX_DISCUSSIONS
+        if remaining > 0:
+            lines += [f"（另有 {remaining} 条记录未渲染）", ""]
 
     return "\n".join(lines)
 
