@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import sys
 import unittest
@@ -10,6 +11,34 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import fetch_report  # noqa: E402
+
+
+class FakeResponse:
+    def __init__(self, chunks):
+        self._chunks = list(chunks)
+        self.read_calls = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def read(self, size=-1):
+        self.read_calls.append(size)
+        if self._chunks:
+            return self._chunks.pop(0)
+        return b""
+
+
+class FakeOpener:
+    def __init__(self, response):
+        self.response = response
+        self.calls = []
+
+    def __call__(self, req, timeout=None):
+        self.calls.append((req, timeout))
+        return self.response
 
 
 class EscMdTests(unittest.TestCase):
@@ -253,6 +282,209 @@ class ReviewFixTests(unittest.TestCase):
             }
         )
         self.assertNotIn("三角色辩论记录", report)
+
+
+class BoundedFetchTests(unittest.TestCase):
+    def test_fetch_json_reads_in_chunks_with_injected_opener(self):
+        payload = json.dumps({"ok": True, "research": {}}).encode("utf-8")
+        resp = FakeResponse([payload[:5], payload[5:], b""])
+        opener = FakeOpener(resp)
+        with mock.patch.object(
+            fetch_report, "MAX_RESPONSE_BYTES", 128
+        ), mock.patch.object(fetch_report, "READ_CHUNK_SIZE", 4):
+            data = fetch_report.fetch_json(
+                "https://example.com/news/api/research/1", opener=opener
+            )
+        self.assertEqual(data, {"ok": True, "research": {}})
+        self.assertEqual(resp.read_calls, [4, 4, 4])
+        self.assertEqual(len(opener.calls), 1)
+        self.assertEqual(
+            opener.calls[0][0].full_url, "https://example.com/news/api/research/1"
+        )
+        self.assertEqual(opener.calls[0][1], 30)
+
+    def test_fetch_json_rejects_response_above_limit(self):
+        resp = FakeResponse([b"1234", b"5678", b"9"])
+        opener = FakeOpener(resp)
+        with mock.patch.object(
+            fetch_report, "MAX_RESPONSE_BYTES", 8
+        ), mock.patch.object(fetch_report, "READ_CHUNK_SIZE", 4):
+            with self.assertRaises(fetch_report.ReportError) as ctx:
+                fetch_report.fetch_json("https://example.com/x", opener=opener)
+        self.assertIn("exceeds", str(ctx.exception))
+
+    def test_fetch_json_accepts_response_exactly_at_limit(self):
+        payload = b"12345678"
+        resp = FakeResponse([payload])
+        opener = FakeOpener(resp)
+        with mock.patch.object(fetch_report, "MAX_RESPONSE_BYTES", 8):
+            data = fetch_report.fetch_json("https://example.com/x", opener=opener)
+        self.assertEqual(data, 12345678)
+
+    def test_default_response_limit_is_eight_mebibytes(self):
+        self.assertEqual(fetch_report.MAX_RESPONSE_BYTES, 8 * 1024 * 1024)
+
+
+class SingleLineFieldTests(unittest.TestCase):
+    def test_one_line_collapses_whitespace_and_control_characters(self):
+        self.assertEqual(fetch_report.one_line("a\n\t b\x00\x1f c"), "a b c")
+        self.assertEqual(fetch_report.one_line("*a*\n#b"), r"\*a\* \#b")
+        self.assertEqual(fetch_report.one_line(None), "")
+
+    def test_single_line_fields_cannot_inject_markdown_lines(self):
+        report = fetch_report.render_report(
+            {
+                "ok": True,
+                "research": {
+                    "project_name": "P\n# Injected",
+                    "user_name": "Bob\r\n- fake",
+                    "created_at": "2026\n01",
+                    "status": "done\n## fake",
+                    "source": "web\t|x|\n> q",
+                },
+                "discussions": [],
+            }
+        )
+        self.assertIn(r"# 研究项目：P \# Injected", report)
+        self.assertIn("- 提交人：Bob - fake", report)
+        self.assertIn("- 提交时间：2026 01", report)
+        self.assertIn(r"- 状态：done \#\# fake", report)
+        self.assertIn(r"- 来源：web \|x\| \> q", report)
+        self.assertNotIn("\n# Injected", report)
+        self.assertNotIn("\n- fake", report)
+        self.assertNotIn("\n## fake", report)
+        self.assertNotIn("\n> q", report)
+
+
+class ProjectUrlTests(unittest.TestCase):
+    def test_unsafe_urls_omit_link_line(self):
+        for url in [
+            "javascript:alert(1)",
+            "data:text/html,hi",
+            "file:///etc/passwd",
+            "https:///no-host",
+            "//example.com/x",
+            "ftp://example.com/x",
+        ]:
+            with self.subTest(url=url):
+                report = fetch_report.render_report(
+                    {
+                        "ok": True,
+                        "research": {"project_name": "P", "project_url": url},
+                    }
+                )
+                self.assertNotIn("- 链接：", report)
+
+    def test_http_and_https_urls_render_escaped(self):
+        for url in ["http://example.com/a", "https://example.com/a_b?x=1"]:
+            with self.subTest(url=url):
+                report = fetch_report.render_report(
+                    {
+                        "ok": True,
+                        "research": {"project_name": "P", "project_url": url},
+                    }
+                )
+                self.assertIn(f"- 链接：{fetch_report.esc_md(url)}", report)
+
+
+class DiscussionLimitTests(unittest.TestCase):
+    def test_limits_discussions_and_reports_remaining_count(self):
+        discussions = [
+            {"persona": "xulan", "phase": "blind", "content": f"m{i}"}
+            for i in range(55)
+        ]
+        report = fetch_report.render_report(
+            {
+                "ok": True,
+                "research": {"project_name": "P"},
+                "discussions": discussions,
+            }
+        )
+        self.assertEqual(report.count("### "), 50)
+        self.assertIn("（另有 5 条记录未渲染）", report)
+        self.assertNotIn("m50", report)
+
+    def test_exactly_max_discussions_has_no_remaining_marker(self):
+        discussions = [
+            {"persona": "xulan", "phase": "blind", "content": "m"}
+            for _ in range(50)
+        ]
+        report = fetch_report.render_report(
+            {
+                "ok": True,
+                "research": {"project_name": "P"},
+                "discussions": discussions,
+            }
+        )
+        self.assertEqual(report.count("### "), 50)
+        self.assertNotIn("未渲染", report)
+
+
+class BodySanitizationTests(unittest.TestCase):
+    def test_discussion_content_truncated_with_marker(self):
+        report = fetch_report.render_report(
+            {
+                "ok": True,
+                "research": {"project_name": "P"},
+                "discussions": [
+                    {
+                        "persona": "xulan",
+                        "phase": "blind",
+                        "content": "a" * 20001,
+                    }
+                ],
+            }
+        )
+        self.assertIn("a" * 20000 + "…（已截断）", report)
+        self.assertNotIn("a" * 20001, report)
+
+    def test_notes_truncated_with_marker(self):
+        report = fetch_report.render_report(
+            {
+                "ok": True,
+                "research": {"project_name": "P", "notes": "b" * 20001},
+            }
+        )
+        self.assertIn("b" * 20000 + "…（已截断）", report)
+        self.assertNotIn("b" * 20001, report)
+
+    def test_exact_limit_not_marked_as_truncated(self):
+        report = fetch_report.render_report(
+            {
+                "ok": True,
+                "research": {"project_name": "P", "notes": "c" * 20000},
+                "discussions": [
+                    {
+                        "persona": "xulan",
+                        "phase": "blind",
+                        "content": "d" * 20000,
+                    }
+                ],
+            }
+        )
+        self.assertNotIn("已截断", report)
+
+    def test_control_chars_stripped_but_newlines_and_tabs_preserved(self):
+        report = fetch_report.render_report(
+            {
+                "ok": True,
+                "research": {
+                    "project_name": "P",
+                    "notes": "line1\n\tline2\x00\x07\x1b",
+                },
+                "discussions": [
+                    {
+                        "persona": "xulan",
+                        "phase": "blind",
+                        "content": "a\x00\n\tb\x08\x7f",
+                    }
+                ],
+            }
+        )
+        self.assertIn("line1\n\tline2", report)
+        self.assertIn("a\n\tb", report)
+        for ch in ["\x00", "\x07", "\x1b", "\x08", "\x7f"]:
+            self.assertNotIn(ch, report)
 
 
 if __name__ == "__main__":
