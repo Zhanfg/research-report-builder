@@ -27,7 +27,7 @@ python3 scripts/fetch_report.py --input-json payload.json
 cat payload.json | python3 scripts/fetch_report.py --input-json -
 ```
 
-`research_id` 仅在网络模式必填,离线模式可省略。离线输入上限为 8 MiB,超限、JSON 非法或结构无效时会以单行错误退出且不会留下不完整的 `report.md`。
+`research_id` 仅在网络模式必填,离线模式可省略。`--output PATH` 可改输出路径(父目录须已存在,不自动创建;与 `--stdout` 互斥),默认仍为 `report.md`。离线输入上限为 8 MiB,超限、JSON 非法或结构无效时会以单行错误退出且不会留下不完整的 `report.md`。
 
 ## 部署步骤
 

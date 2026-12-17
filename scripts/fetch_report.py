@@ -286,8 +286,12 @@ def _output_mode(path: str) -> int:
 
 
 def write_report(report: str, path: str = "report.md") -> None:
-    """Write report.md atomically so failures never leave a partial file."""
+    """Write the report atomically so failures never leave a partial file."""
+    if os.path.isdir(path):
+        raise ValueError(f"output path is a directory: {path}")
     directory = os.path.dirname(os.path.abspath(path))
+    if not os.path.isdir(directory):
+        raise ValueError(f"output directory does not exist: {directory}")
     fd, tmp_path = tempfile.mkstemp(prefix=".report.", suffix=".tmp", dir=directory)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -312,7 +316,7 @@ USAGE = """\
 usage: fetch_report.py <research_id>
        fetch_report.py [<research_id>] --input-json PATH
 
-Render a research report to report.md.
+Render a research report to report.md (or --output PATH / --stdout).
 
 positional arguments:
   research_id          required in network mode; optional in offline mode
@@ -322,6 +326,9 @@ options:
                        (use - to read from stdin); no network access
   --stdout             write the rendered markdown to stdout instead of
                        creating report.md
+  --output PATH        write the rendered markdown to PATH instead of
+                       report.md (parent directory must already exist;
+                       cannot be combined with --stdout)
   -h, --help           show this help message and exit
 """
 
@@ -331,6 +338,7 @@ def _parse_args(args):
     positionals = []
     show_help = False
     to_stdout = False
+    output = None
     i = 0
     while i < len(args):
         arg = args[i]
@@ -341,6 +349,20 @@ def _parse_args(args):
             if to_stdout:
                 raise ValueError("--stdout specified more than once")
             to_stdout = True
+            i += 1
+        elif arg == "--output":
+            if i + 1 >= len(args) or not args[i + 1] or args[i + 1].startswith("--"):
+                raise ValueError("--output requires a path")
+            if output is not None:
+                raise ValueError("--output specified more than once")
+            output = args[i + 1]
+            i += 2
+        elif arg.startswith("--output="):
+            if output is not None:
+                raise ValueError("--output specified more than once")
+            output = arg.split("=", 1)[1]
+            if not output:
+                raise ValueError("--output requires a path")
             i += 1
         elif arg == "--input-json":
             if i + 1 >= len(args):
@@ -364,13 +386,15 @@ def _parse_args(args):
         else:
             positionals.append(arg)
             i += 1
-    return input_json, positionals, show_help, to_stdout
+    if to_stdout and output is not None:
+        raise ValueError("--output cannot be combined with --stdout")
+    return input_json, positionals, show_help, to_stdout, output
 
 
 def main(argv=None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     try:
-        input_json, positionals, show_help, to_stdout = _parse_args(args)
+        input_json, positionals, show_help, to_stdout, output = _parse_args(args)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         print(USAGE, file=sys.stderr, end="")
@@ -399,7 +423,7 @@ def main(argv=None) -> int:
         if to_stdout:
             sys.stdout.write(report.rstrip("\n") + "\n")
         else:
-            write_report(report)
+            write_report(report, output or "report.md")
     except (ValueError, ReportError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -408,7 +432,7 @@ def main(argv=None) -> int:
         return 1
 
     if not to_stdout:
-        print(f"report.md written ({report.count(chr(10)) + 1} lines)")
+        print(f"{output or 'report.md'} written ({report.count(chr(10)) + 1} lines)")
     return 0
 
 
