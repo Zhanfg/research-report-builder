@@ -5,6 +5,7 @@ Usage:
   python fetch_report.py <research_id>
   python fetch_report.py [<research_id>] --input-json PATH
   python fetch_report.py ... --stdout   # print markdown instead of report.md
+  python fetch_report.py ... --check    # validate + JSON summary, write nothing
 Environment:
   RESEARCH_API_BASE   worker base URL (required in network mode, no default)
 """
@@ -275,6 +276,24 @@ def render_report(data: dict) -> str:
     return "\n".join(lines)
 
 
+def summarize_report(data: dict, report: str) -> dict:
+    """Machine-readable summary of a successfully rendered report.
+
+    Counts mirror render_report: non-object discussion entries are
+    ignored and at most MAX_DISCUSSIONS entries are rendered.
+    """
+    discussions = data.get("discussions", []) if isinstance(data, dict) else []
+    total = sum(1 for d in discussions if isinstance(d, dict)) \
+        if isinstance(discussions, list) else 0
+    return {
+        "ok": True,
+        "lines": report.count("\n") + 1 if report else 0,
+        "chars": len(report),
+        "discussions_total": total,
+        "discussions_rendered": min(total, MAX_DISCUSSIONS),
+    }
+
+
 def _output_mode(path: str) -> int:
     """Keep an existing file's mode, or the usual umask-derived default."""
     try:
@@ -329,6 +348,9 @@ options:
   --output PATH        write the rendered markdown to PATH instead of
                        report.md (parent directory must already exist;
                        cannot be combined with --stdout)
+  --check              validate and render in memory, print a one-line
+                       JSON summary to stdout, and write no file
+                       (cannot be combined with --stdout or --output)
   -h, --help           show this help message and exit
 """
 
@@ -339,11 +361,17 @@ def _parse_args(args):
     show_help = False
     to_stdout = False
     output = None
+    check = False
     i = 0
     while i < len(args):
         arg = args[i]
         if arg in ("-h", "--help"):
             show_help = True
+            i += 1
+        elif arg == "--check":
+            if check:
+                raise ValueError("--check specified more than once")
+            check = True
             i += 1
         elif arg == "--stdout":
             if to_stdout:
@@ -388,13 +416,17 @@ def _parse_args(args):
             i += 1
     if to_stdout and output is not None:
         raise ValueError("--output cannot be combined with --stdout")
-    return input_json, positionals, show_help, to_stdout, output
+    if check and to_stdout:
+        raise ValueError("--check cannot be combined with --stdout")
+    if check and output is not None:
+        raise ValueError("--check cannot be combined with --output")
+    return input_json, positionals, show_help, to_stdout, output, check
 
 
 def main(argv=None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     try:
-        input_json, positionals, show_help, to_stdout, output = _parse_args(args)
+        input_json, positionals, show_help, to_stdout, output, check = _parse_args(args)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         print(USAGE, file=sys.stderr, end="")
@@ -420,7 +452,9 @@ def main(argv=None) -> int:
             base = validate_base(os.environ.get("RESEARCH_API_BASE", ""))
             data = fetch_json(f"{base}/news/api/research/{research_id}")
         report = render_report(data)
-        if to_stdout:
+        if check:
+            print(json.dumps(summarize_report(data, report), sort_keys=True))
+        elif to_stdout:
             sys.stdout.write(report.rstrip("\n") + "\n")
         else:
             write_report(report, output or "report.md")
@@ -431,7 +465,7 @@ def main(argv=None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    if not to_stdout:
+    if not to_stdout and not check:
         print(f"{output or 'report.md'} written ({report.count(chr(10)) + 1} lines)")
     return 0
 
