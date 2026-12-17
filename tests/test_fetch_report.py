@@ -805,6 +805,86 @@ class OutputPathTests(unittest.TestCase):
                          if p.name.startswith(".report.")]
             self.assertEqual(leftovers, [])
 
+class CheckModeTests(unittest.TestCase):
+    _run = OfflineInputTests._run
+
+    def _input(self, td, data=None):
+        data = offline_payload() if data is None else data
+        path = Path(td) / "input.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return data, path
+
+    def test_check_offline_prints_json_summary_and_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as td:
+            data, path = self._input(td)
+            existing = Path(td) / "report.md"
+            existing.write_text("OLD", encoding="utf-8")
+            rc, stdout, stderr, fetch = self._run(
+                ["--input-json", str(path), "--check"], td)
+            self.assertEqual(rc, 0, stderr)
+            fetch.assert_not_called()
+            summary = json.loads(stdout)
+            report = fetch_report.render_report(data)
+            self.assertEqual(summary, {
+                "ok": True,
+                "lines": report.count("\n") + 1,
+                "chars": len(report),
+                "discussions_total": 1,
+                "discussions_rendered": 1,
+            })
+            self.assertEqual(existing.read_text(encoding="utf-8"), "OLD")
+
+    def test_check_counts_mirror_render_caps_and_non_objects(self):
+        data = offline_payload()
+        data["discussions"] = (
+            [{"persona": "xulan", "phase": "blind", "content": "x"}] * 55
+            + ["junk", 42, None]
+        )
+        summary = fetch_report.summarize_report(
+            data, fetch_report.render_report(data))
+        self.assertEqual(summary["discussions_total"], 55)
+        self.assertEqual(summary["discussions_rendered"], 50)
+
+    def test_check_network_mode(self):
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.dict(os.environ,
+                                 {"RESEARCH_API_BASE": "https://example.com"}):
+                rc, stdout, stderr, fetch = self._run(
+                    ["123", "--check"], td, fetch_return=offline_payload())
+            self.assertEqual(rc, 0, stderr)
+            fetch.assert_called_once()
+            self.assertTrue(json.loads(stdout)["ok"])
+            self.assertFalse((Path(td) / "report.md").exists())
+
+    def test_check_rejected_combinations(self):
+        cases = [
+            ["--check", "--check"],
+            ["--check", "--stdout"],
+            ["--stdout", "--check"],
+            ["--check", "--output", "a.md"],
+            ["--output=a.md", "--check"],
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            _, path = self._input(td)
+            for extra in cases:
+                with self.subTest(extra=extra):
+                    rc, stdout, stderr, _ = self._run(
+                        ["--input-json", str(path), *extra], td)
+                    self.assertEqual(rc, 1)
+                    self.assertIn("error:", stderr)
+                    self.assertFalse((Path(td) / "report.md").exists())
+                    self.assertFalse((Path(td) / "a.md").exists())
+
+    def test_check_invalid_payload_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as td:
+            _, path = self._input(td, {"ok": True})
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--check"], td)
+            self.assertEqual(rc, 1)
+            self.assertEqual(stdout, "")
+            self.assertIn("missing research object", stderr)
+            self.assertFalse((Path(td) / "report.md").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
