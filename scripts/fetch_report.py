@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Fetch research report from the Telegram gateway worker and render report.md.
 
-Usage: python fetch_report.py <research_id>
+Usage:
+  python fetch_report.py <research_id>
+  python fetch_report.py [<research_id>] --input-json PATH
 Environment:
-  RESEARCH_API_BASE   worker base URL (required, no default)
+  RESEARCH_API_BASE   worker base URL (required in network mode, no default)
 """
 import json
 import os
 import re
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -25,6 +28,7 @@ PHASE_LABELS = {
 }
 
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+MAX_INPUT_BYTES = 8 * 1024 * 1024
 READ_CHUNK_SIZE = 64 * 1024
 MAX_DISCUSSIONS = 50
 MAX_DISCUSSION_CHARS = 20000
@@ -149,6 +153,42 @@ def _read_bounded(resp, limit: int) -> bytes:
     return b"".join(chunks)
 
 
+def _read_bounded_stream(stream, limit: int) -> bytes:
+    """Read a stream in chunks, rejecting input above the byte limit."""
+    chunks = []
+    total = 0
+    while True:
+        chunk = stream.read(READ_CHUNK_SIZE)
+        if not chunk:
+            break
+        if isinstance(chunk, str):
+            chunk = chunk.encode("utf-8")
+        total += len(chunk)
+        if total > limit:
+            raise ReportError(f"input exceeds {limit} byte limit")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def read_input_json(path: str) -> object:
+    """Read and decode a local JSON input file, or stdin when path is '-'."""
+    try:
+        if path == "-":
+            stream = getattr(sys.stdin, "buffer", sys.stdin)
+            raw = _read_bounded_stream(stream, MAX_INPUT_BYTES)
+        else:
+            with open(path, "rb") as f:
+                raw = _read_bounded_stream(f, MAX_INPUT_BYTES)
+    except ReportError:
+        raise
+    except OSError as exc:
+        raise ReportError(f"cannot read input: {exc}") from exc
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ReportError("input is not valid JSON") from exc
+
+
 def fetch_json(url: str, opener=None) -> object:
     """Fetch and decode a JSON response, translating failures to ReportError."""
     req = urllib.request.Request(
@@ -234,25 +274,121 @@ def render_report(data: dict) -> str:
     return "\n".join(lines)
 
 
+def _output_mode(path: str) -> int:
+    """Keep an existing file's mode, or the usual umask-derived default."""
+    try:
+        return os.stat(path).st_mode & 0o777
+    except OSError:
+        current_umask = os.umask(0)
+        os.umask(current_umask)
+        return 0o666 & ~current_umask
+
+
+def write_report(report: str, path: str = "report.md") -> None:
+    """Write report.md atomically so failures never leave a partial file."""
+    directory = os.path.dirname(os.path.abspath(path))
+    fd, tmp_path = tempfile.mkstemp(prefix=".report.", suffix=".tmp", dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            fd = None
+            f.write(report)
+        os.chmod(tmp_path, _output_mode(path))
+        os.replace(tmp_path, path)
+    except BaseException:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+USAGE = """\
+usage: fetch_report.py <research_id>
+       fetch_report.py [<research_id>] --input-json PATH
+
+Render a research report to report.md.
+
+positional arguments:
+  research_id          required in network mode; optional in offline mode
+
+options:
+  --input-json PATH    render local JSON from PATH instead of fetching
+                       (use - to read from stdin); no network access
+  -h, --help           show this help message and exit
+"""
+
+
+def _parse_args(args):
+    input_json = None
+    positionals = []
+    show_help = False
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg in ("-h", "--help"):
+            show_help = True
+            i += 1
+        elif arg == "--input-json":
+            if i + 1 >= len(args):
+                raise ValueError("--input-json requires a path")
+            if input_json is not None:
+                raise ValueError("--input-json specified more than once")
+            input_json = args[i + 1]
+            i += 2
+        elif arg.startswith("--input-json="):
+            if input_json is not None:
+                raise ValueError("--input-json specified more than once")
+            input_json = arg.split("=", 1)[1]
+            if not input_json:
+                raise ValueError("--input-json requires a path")
+            i += 1
+        elif arg == "--":
+            positionals.extend(args[i + 1 :])
+            break
+        elif arg.startswith("-") and arg != "-":
+            raise ValueError(f"unknown option: {arg}")
+        else:
+            positionals.append(arg)
+            i += 1
+    return input_json, positionals, show_help
+
+
 def main(argv=None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    if len(args) != 1:
-        print("usage: fetch_report.py <research_id>", file=sys.stderr)
-        return 1
-
     try:
-        research_id = validate_research_id(args[0])
-        base = validate_base(os.environ.get("RESEARCH_API_BASE", ""))
+        input_json, positionals, show_help = _parse_args(args)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
+        print(USAGE, file=sys.stderr, end="")
+        return 1
+    if show_help:
+        print(USAGE, end="")
+        return 0
+
+    if input_json is None:
+        if len(positionals) != 1:
+            print(USAGE, file=sys.stderr, end="")
+            return 1
+    elif len(positionals) > 1:
+        print(USAGE, file=sys.stderr, end="")
         return 1
 
     try:
-        data = fetch_json(f"{base}/news/api/research/{research_id}")
+        if positionals:
+            research_id = validate_research_id(positionals[0])
+        if input_json is not None:
+            data = read_input_json(input_json)
+        else:
+            base = validate_base(os.environ.get("RESEARCH_API_BASE", ""))
+            data = fetch_json(f"{base}/news/api/research/{research_id}")
         report = render_report(data)
-        with open("report.md", "w", encoding="utf-8") as f:
-            f.write(report)
-    except ReportError as exc:
+        write_report(report)
+    except (ValueError, ReportError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     except Exception as exc:
