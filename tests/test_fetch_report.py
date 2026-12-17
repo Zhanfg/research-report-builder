@@ -736,6 +736,75 @@ class OfflineInputTests(unittest.TestCase):
             self.assertIn("missing research object", stderr)
             self.assertEqual(output.read_text(encoding="utf-8"), "OLD")
 
+class OutputPathTests(unittest.TestCase):
+    _run = OfflineInputTests._run
+
+    def _input(self, td):
+        data = offline_payload()
+        path = Path(td) / "input.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return data, path
+
+    def test_custom_output_path_offline(self):
+        with tempfile.TemporaryDirectory() as td:
+            data, path = self._input(td)
+            out = Path(td) / "custom.md"
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--output", str(out)], td)
+            self.assertEqual(rc, 0, stderr)
+            self.assertEqual(out.read_text(encoding="utf-8"),
+                             fetch_report.render_report(data))
+            self.assertFalse((Path(td) / "report.md").exists())
+            self.assertIn(f"{out} written", stdout)
+
+    def test_output_equals_form_and_network_mode(self):
+        with tempfile.TemporaryDirectory() as td:
+            data = offline_payload()
+            out = Path(td) / "net.md"
+            with mock.patch.dict(os.environ,
+                                 {"RESEARCH_API_BASE": "https://example.com"}):
+                rc, _, stderr, fetch = self._run(
+                    ["123", f"--output={out}"], td, fetch_return=data)
+            self.assertEqual(rc, 0, stderr)
+            fetch.assert_called_once()
+            self.assertTrue(out.exists())
+
+    def test_output_rejected_forms(self):
+        cases = [
+            ["--output"],
+            ["--output="],
+            ["--output", "--stdout"],
+            ["--output", "a.md", "--output=b.md"],
+            ["--output", "a.md", "--stdout"],
+            ["--stdout", "--output", "a.md"],
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            _, path = self._input(td)
+            for extra in cases:
+                with self.subTest(extra=extra):
+                    rc, stdout, stderr, _ = self._run(
+                        ["--input-json", str(path), *extra], td)
+                    self.assertEqual(rc, 1)
+                    self.assertIn("error:", stderr)
+                    self.assertNotIn("Traceback", stderr)
+                    self.assertFalse((Path(td) / "report.md").exists())
+                    self.assertFalse((Path(td) / "a.md").exists())
+
+    def test_output_missing_parent_and_directory_fail_cleanly(self):
+        with tempfile.TemporaryDirectory() as td:
+            _, path = self._input(td)
+            for out in [Path(td) / "nope" / "x.md", Path(td)]:
+                with self.subTest(out=str(out)):
+                    rc, _, stderr, _ = self._run(
+                        ["--input-json", str(path), "--output", str(out)], td)
+                    self.assertEqual(rc, 1)
+                    self.assertIn("error:", stderr)
+                    self.assertNotIn("Traceback", stderr)
+            self.assertFalse((Path(td) / "nope").exists())
+            leftovers = [p.name for p in Path(td).iterdir()
+                         if p.name.startswith(".report.")]
+            self.assertEqual(leftovers, [])
+
 
 if __name__ == "__main__":
     unittest.main()
