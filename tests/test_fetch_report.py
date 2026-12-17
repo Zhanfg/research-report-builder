@@ -2,8 +2,9 @@ import io
 import json
 import os
 import sys
+import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -39,6 +40,32 @@ class FakeOpener:
     def __call__(self, req, timeout=None):
         self.calls.append((req, timeout))
         return self.response
+
+
+@contextmanager
+def working_directory(path):
+    previous = os.getcwd()
+    os.chdir(path)
+    try:
+        yield
+    finally:
+        os.chdir(previous)
+
+
+def offline_payload():
+    return {
+        "ok": True,
+        "research": {
+            "project_name": "Offline",
+            "user_name": "Tester",
+            "created_at": "2026-02-03T04:05:06Z",
+            "status": "done",
+            "notes": "local goal",
+        },
+        "discussions": [
+            {"persona": "xulan", "phase": "blind", "content": "local memo"}
+        ],
+    }
 
 
 class EscMdTests(unittest.TestCase):
@@ -485,6 +512,177 @@ class BodySanitizationTests(unittest.TestCase):
         self.assertIn("a\n\tb", report)
         for ch in ["\x00", "\x07", "\x1b", "\x08", "\x7f"]:
             self.assertNotIn(ch, report)
+
+
+class OfflineInputTests(unittest.TestCase):
+    def _run(self, argv, cwd, stdin=None, fetch_return=None):
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with working_directory(cwd), mock.patch.object(
+            fetch_report, "fetch_json"
+        ) as fetch, redirect_stdout(stdout), redirect_stderr(stderr):
+            if fetch_return is not None:
+                fetch.return_value = fetch_return
+            if stdin is not None:
+                with mock.patch.object(sys, "stdin", stdin):
+                    rc = fetch_report.main(argv)
+            else:
+                rc = fetch_report.main(argv)
+        return rc, stdout.getvalue(), stderr.getvalue(), fetch
+
+    def test_valid_file_renders_without_network_or_base_env(self):
+        data = offline_payload()
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "input.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            with mock.patch.dict(os.environ, {}, clear=True):
+                rc, stdout, stderr, fetch = self._run(
+                    ["--input-json", str(path)], td
+                )
+            self.assertEqual(rc, 0, stderr)
+            fetch.assert_not_called()
+            output = (Path(td) / "report.md").read_text(encoding="utf-8")
+            self.assertEqual(output, fetch_report.render_report(data))
+            self.assertIn("report.md written", stdout)
+            self.assertEqual(stderr, "")
+
+    def test_stdin_renders(self):
+        data = offline_payload()
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.dict(os.environ, {}, clear=True):
+                rc, _, stderr, fetch = self._run(
+                    ["--input-json", "-"],
+                    td,
+                    stdin=io.StringIO(json.dumps(data)),
+                )
+            self.assertEqual(rc, 0, stderr)
+            fetch.assert_not_called()
+            output = (Path(td) / "report.md").read_text(encoding="utf-8")
+            self.assertEqual(output, fetch_report.render_report(data))
+
+    def test_oversize_file_is_rejected_without_output(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "big.json"
+            path.write_text('{"ok": true}', encoding="utf-8")
+            with mock.patch.object(fetch_report, "MAX_INPUT_BYTES", 8):
+                rc, _, stderr, fetch = self._run(
+                    ["--input-json", str(path)], td
+                )
+            self.assertEqual(rc, 1)
+            fetch.assert_not_called()
+            self.assertIn("input exceeds 8 byte limit", stderr)
+            self.assertNotIn("Traceback", stderr)
+            self.assertFalse((Path(td) / "report.md").exists())
+
+    def test_oversize_stdin_is_rejected_without_output(self):
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(fetch_report, "MAX_INPUT_BYTES", 8):
+                rc, _, stderr, _ = self._run(
+                    ["--input-json", "-"],
+                    td,
+                    stdin=io.StringIO('{"ok": true}'),
+                )
+            self.assertEqual(rc, 1)
+            self.assertIn("input exceeds 8 byte limit", stderr)
+            self.assertFalse((Path(td) / "report.md").exists())
+
+    def test_invalid_json_is_rejected_without_output(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "bad.json"
+            path.write_text("{not json", encoding="utf-8")
+            rc, _, stderr, fetch = self._run(["--input-json", str(path)], td)
+            self.assertEqual(rc, 1)
+            fetch.assert_not_called()
+            self.assertIn("input is not valid JSON", stderr)
+            self.assertNotIn("Traceback", stderr)
+            self.assertEqual(len(stderr.strip().splitlines()), 1)
+            self.assertFalse((Path(td) / "report.md").exists())
+
+    def test_non_object_json_is_rejected_without_output(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "array.json"
+            path.write_text("[]", encoding="utf-8")
+            rc, _, stderr, _ = self._run(["--input-json", str(path)], td)
+            self.assertEqual(rc, 1)
+            self.assertIn("not a JSON object", stderr)
+            self.assertNotIn("Traceback", stderr)
+            self.assertFalse((Path(td) / "report.md").exists())
+
+    def test_missing_structure_is_rejected_without_output(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "incomplete.json"
+            path.write_text('{"ok": true}', encoding="utf-8")
+            rc, _, stderr, _ = self._run(["--input-json", str(path)], td)
+            self.assertEqual(rc, 1)
+            self.assertIn("missing research object", stderr)
+            self.assertFalse((Path(td) / "report.md").exists())
+
+    def test_missing_file_is_rejected_without_traceback(self):
+        with tempfile.TemporaryDirectory() as td:
+            missing = Path(td) / "does-not-exist.json"
+            rc, _, stderr, fetch = self._run(
+                ["--input-json", str(missing)], td
+            )
+            self.assertEqual(rc, 1)
+            fetch.assert_not_called()
+            self.assertIn("cannot read input", stderr)
+            self.assertNotIn("Traceback", stderr)
+            self.assertFalse((Path(td) / "report.md").exists())
+
+    def test_offline_mode_does_not_require_base_and_never_opens_network(self):
+        data = offline_payload()
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "input.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(
+                fetch_report.urllib.request, "urlopen"
+            ) as urlopen:
+                rc, _, stderr, fetch = self._run(
+                    ["--input-json", str(path)], td
+                )
+            self.assertEqual(rc, 0, stderr)
+            fetch.assert_not_called()
+            urlopen.assert_not_called()
+            self.assertNotIn("RESEARCH_API_BASE", stderr)
+
+    def test_offline_mode_accepts_optional_positional_research_id(self):
+        data = offline_payload()
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "input.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            with mock.patch.dict(os.environ, {}, clear=True):
+                rc, _, stderr, fetch = self._run(
+                    ["123", "--input-json", str(path)], td
+                )
+            self.assertEqual(rc, 0, stderr)
+            fetch.assert_not_called()
+            self.assertTrue((Path(td) / "report.md").exists())
+
+    def test_existing_positional_network_mode_still_works(self):
+        data = offline_payload()
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.dict(
+                os.environ, {"RESEARCH_API_BASE": "https://example.com"}
+            ):
+                rc, _, stderr, fetch = self._run(
+                    ["123"], td, fetch_return=data
+                )
+            self.assertEqual(rc, 0, stderr)
+            fetch.assert_called_once_with(
+                "https://example.com/news/api/research/123"
+            )
+            self.assertTrue((Path(td) / "report.md").exists())
+
+    def test_failed_render_keeps_existing_output_untouched(self):
+        with tempfile.TemporaryDirectory() as td:
+            output = Path(td) / "report.md"
+            output.write_text("OLD", encoding="utf-8")
+            path = Path(td) / "bad.json"
+            path.write_text('{"ok": true}', encoding="utf-8")
+            rc, _, stderr, _ = self._run(["--input-json", str(path)], td)
+            self.assertEqual(rc, 1)
+            self.assertIn("missing research object", stderr)
+            self.assertEqual(output.read_text(encoding="utf-8"), "OLD")
 
 
 if __name__ == "__main__":

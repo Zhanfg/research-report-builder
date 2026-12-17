@@ -18,6 +18,17 @@ Content-Type: application/json
 
 pipeline 参数 `research_id` 传入 `scripts/fetch_report.py`,从网关 Worker 拉取研究详情与三角色辩论记录,生成 `report.md`,再用 pandoc + weasyprint 产出 HTML 与 PDF。
 
+## 离线渲染(本地 JSON)
+
+无需网络,也无需设置 `RESEARCH_API_BASE`;直接把已保存的报告 JSON 渲染为 `report.md`:
+
+```bash
+python3 scripts/fetch_report.py --input-json payload.json
+cat payload.json | python3 scripts/fetch_report.py --input-json -
+```
+
+`research_id` 仅在网络模式必填,离线模式可省略。离线输入上限为 8 MiB,超限、JSON 非法或结构无效时会以单行错误退出且不会留下不完整的 `report.md`。
+
 ## 部署步骤
 
 1. 新建 GitHub 仓库(如 `limbweave-lab/research-report-builder`),推送本目录内容
