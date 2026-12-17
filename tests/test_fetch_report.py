@@ -673,6 +673,58 @@ class OfflineInputTests(unittest.TestCase):
             )
             self.assertTrue((Path(td) / "report.md").exists())
 
+    def test_stdout_from_stdin_prints_report_without_creating_file(self):
+        data = offline_payload()
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.dict(os.environ, {}, clear=True):
+                rc, stdout, stderr, fetch = self._run(
+                    ["--input-json", "-", "--stdout"],
+                    td,
+                    stdin=io.StringIO(json.dumps(data)),
+                )
+            self.assertEqual(rc, 0, stderr)
+            fetch.assert_not_called()
+            self.assertEqual(stderr, "")
+            self.assertEqual(
+                stdout, fetch_report.render_report(data).rstrip("\n") + "\n"
+            )
+            self.assertTrue(stdout.endswith("\n"))
+            self.assertFalse(stdout.endswith("\n\n"))
+            self.assertFalse((Path(td) / "report.md").exists())
+
+    def test_stdout_error_prints_nothing_to_stdout(self):
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.dict(os.environ, {}, clear=True):
+                rc, stdout, stderr, fetch = self._run(
+                    ["--input-json", "-", "--stdout"],
+                    td,
+                    stdin=io.StringIO("{not json"),
+                )
+            self.assertEqual(rc, 1)
+            fetch.assert_not_called()
+            self.assertEqual(stdout, "")
+            self.assertIn("input is not valid JSON", stderr)
+            self.assertNotIn("Traceback", stderr)
+            self.assertFalse((Path(td) / "report.md").exists())
+
+    def test_stdout_network_mode_prints_report_without_creating_file(self):
+        data = offline_payload()
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.dict(
+                os.environ, {"RESEARCH_API_BASE": "https://example.com"}
+            ):
+                rc, stdout, stderr, fetch = self._run(
+                    ["123", "--stdout"], td, fetch_return=data
+                )
+            self.assertEqual(rc, 0, stderr)
+            fetch.assert_called_once_with(
+                "https://example.com/news/api/research/123"
+            )
+            self.assertEqual(
+                stdout, fetch_report.render_report(data).rstrip("\n") + "\n"
+            )
+            self.assertFalse((Path(td) / "report.md").exists())
+
     def test_failed_render_keeps_existing_output_untouched(self):
         with tempfile.TemporaryDirectory() as td:
             output = Path(td) / "report.md"

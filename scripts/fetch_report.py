@@ -4,6 +4,7 @@
 Usage:
   python fetch_report.py <research_id>
   python fetch_report.py [<research_id>] --input-json PATH
+  python fetch_report.py ... --stdout   # print markdown instead of report.md
 Environment:
   RESEARCH_API_BASE   worker base URL (required in network mode, no default)
 """
@@ -319,6 +320,8 @@ positional arguments:
 options:
   --input-json PATH    render local JSON from PATH instead of fetching
                        (use - to read from stdin); no network access
+  --stdout             write the rendered markdown to stdout instead of
+                       creating report.md
   -h, --help           show this help message and exit
 """
 
@@ -327,11 +330,17 @@ def _parse_args(args):
     input_json = None
     positionals = []
     show_help = False
+    to_stdout = False
     i = 0
     while i < len(args):
         arg = args[i]
         if arg in ("-h", "--help"):
             show_help = True
+            i += 1
+        elif arg == "--stdout":
+            if to_stdout:
+                raise ValueError("--stdout specified more than once")
+            to_stdout = True
             i += 1
         elif arg == "--input-json":
             if i + 1 >= len(args):
@@ -355,13 +364,13 @@ def _parse_args(args):
         else:
             positionals.append(arg)
             i += 1
-    return input_json, positionals, show_help
+    return input_json, positionals, show_help, to_stdout
 
 
 def main(argv=None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     try:
-        input_json, positionals, show_help = _parse_args(args)
+        input_json, positionals, show_help, to_stdout = _parse_args(args)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         print(USAGE, file=sys.stderr, end="")
@@ -387,7 +396,10 @@ def main(argv=None) -> int:
             base = validate_base(os.environ.get("RESEARCH_API_BASE", ""))
             data = fetch_json(f"{base}/news/api/research/{research_id}")
         report = render_report(data)
-        write_report(report)
+        if to_stdout:
+            sys.stdout.write(report.rstrip("\n") + "\n")
+        else:
+            write_report(report)
     except (ValueError, ReportError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -395,7 +407,8 @@ def main(argv=None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    print(f"report.md written ({report.count(chr(10)) + 1} lines)")
+    if not to_stdout:
+        print(f"report.md written ({report.count(chr(10)) + 1} lines)")
     return 0
 
 
