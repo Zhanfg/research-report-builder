@@ -886,5 +886,308 @@ class CheckModeTests(unittest.TestCase):
             self.assertFalse((Path(td) / "report.md").exists())
 
 
+class HtmlRenderTests(unittest.TestCase):
+    def test_standalone_document_mirrors_report_sections(self):
+        data = {
+            "ok": True,
+            "research": {
+                "project_name": "Alpha",
+                "user_name": "Bob",
+                "created_at": "2026-01-02T03:04:05Z",
+                "status": "done",
+                "project_url": "https://example.com/a?x=1&y=2",
+                "source": "web",
+                "notes": "goal",
+            },
+            "discussions": [
+                {"persona": "xulan", "phase": "blind", "content": "memo"},
+                {"persona": "chengli", "phase": "collision", "content": ""},
+            ],
+        }
+        out = fetch_report.render_report_html(data)
+        self.assertTrue(out.startswith("<!DOCTYPE html>\n"))
+        self.assertIn('<html lang="zh-CN">', out)
+        self.assertIn('<meta charset="utf-8">', out)
+        self.assertIn("<title>研究项目：Alpha</title>", out)
+        self.assertIn("<h1>研究项目：Alpha</h1>", out)
+        self.assertIn("提交人：Bob", out)
+        self.assertIn("提交时间：2026-01-02T03:04", out)
+        self.assertIn("状态：done", out)
+        self.assertIn(
+            '<a href="https://example.com/a?x=1&amp;y=2">'
+            "https://example.com/a?x=1&amp;y=2</a>",
+            out,
+        )
+        self.assertIn("来源：web", out)
+        self.assertIn("<h2>研究目标</h2>", out)
+        self.assertIn("<p>goal</p>", out)
+        self.assertIn("<h2>三角色辩论记录</h2>", out)
+        self.assertIn(
+            "<h3>许岚（探索者 EXPLORER） · 独立 memo</h3>", out
+        )
+        self.assertIn("<h3>程砺（哨兵 SENTINEL） · 交换后更新</h3>", out)
+        self.assertIn("<p>（无内容）</p>", out)
+
+    def test_escapes_script_and_quotes_in_title_body_and_persona(self):
+        data = {
+            "ok": True,
+            "research": {
+                "project_name": 'P"><script>title()</script>',
+                "notes": '<script>body("x")</script>',
+                "source": '"><script>src()</script>',
+                "project_url": 'https://example.com/"onmouseover="x',
+            },
+            "discussions": [
+                {
+                    "persona": '"><script>persona()</script>',
+                    "phase": 'a"b<script>phase()</script>',
+                    "content": '<img src=x onerror="alert(1)">',
+                }
+            ],
+        }
+        out = fetch_report.render_report_html(data)
+        self.assertNotIn("<script", out)
+        self.assertNotIn("<img", out)
+        self.assertIn("&lt;script&gt;", out)
+        self.assertIn("&quot;", out)
+        self.assertIn("&lt;img", out)
+        self.assertIn("onmouseover=&quot;x", out)
+
+    def test_safe_url_renders_link_and_unsafe_url_is_omitted(self):
+        safe = fetch_report.render_report_html(
+            {
+                "ok": True,
+                "research": {
+                    "project_name": "P",
+                    "project_url": "https://example.com/p",
+                },
+            }
+        )
+        self.assertIn('<a href="https://example.com/p">', safe)
+        for url in [
+            "javascript:alert(1)",
+            "data:text/html,hi",
+            "file:///etc/passwd",
+            "https:///no-host",
+            "//example.com/x",
+            "ftp://example.com/x",
+        ]:
+            with self.subTest(url=url):
+                out = fetch_report.render_report_html(
+                    {
+                        "ok": True,
+                        "research": {"project_name": "P", "project_url": url},
+                    }
+                )
+                self.assertNotIn("href=", out)
+                self.assertNotIn("链接：", out)
+
+    def test_discussion_cap_and_remaining_note(self):
+        discussions = [
+            {"persona": "xulan", "phase": "blind", "content": f"m{i}"}
+            for i in range(55)
+        ]
+        data = {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": discussions + ["junk"],
+        }
+        out = fetch_report.render_report_html(data)
+        self.assertEqual(out.count('<section class="discussion">'), 50)
+        self.assertIn("（另有 5 条记录未渲染）", out)
+        self.assertNotIn("m50", out)
+
+    def test_truncation_marker_preserved(self):
+        data = {
+            "ok": True,
+            "research": {"project_name": "P", "notes": "b" * 20001},
+            "discussions": [
+                {
+                    "persona": "xulan",
+                    "phase": "blind",
+                    "content": "a" * 20001,
+                }
+            ],
+        }
+        out = fetch_report.render_report_html(data)
+        self.assertIn("b" * 20000 + "…（已截断）", out)
+        self.assertIn("a" * 20000 + "…（已截断）", out)
+        self.assertNotIn("a" * 20001, out)
+
+    def test_paragraphs_and_single_line_breaks(self):
+        out = fetch_report.render_report_html(
+            {
+                "ok": True,
+                "research": {
+                    "project_name": "P",
+                    "notes": "line1\nline2\n\npara2",
+                },
+                "discussions": [
+                    {
+                        "persona": "xulan",
+                        "phase": "blind",
+                        "content": "c1\nc2\n\nc3",
+                    }
+                ],
+            }
+        )
+        self.assertIn("<p>line1<br>\nline2</p>", out)
+        self.assertIn("<p>para2</p>", out)
+        self.assertIn("<p>c1<br>\nc2</p>", out)
+        self.assertIn("<p>c3</p>", out)
+
+    def test_invalid_payload_errors_match_render_report(self):
+        cases = [
+            [],
+            {"ok": False, "error": "boom"},
+            {"ok": True},
+            {"ok": True, "research": []},
+            {"ok": True, "research": {}, "discussions": {}},
+        ]
+        for data in cases:
+            with self.subTest(data=data):
+                with self.assertRaises(fetch_report.ReportError) as md_ctx:
+                    fetch_report.render_report(data)
+                with self.assertRaises(fetch_report.ReportError) as html_ctx:
+                    fetch_report.render_report_html(data)
+                self.assertEqual(str(html_ctx.exception), str(md_ctx.exception))
+
+
+class FormatCliTests(unittest.TestCase):
+    _run = OfflineInputTests._run
+
+    def _input(self, td, data=None):
+        data = offline_payload() if data is None else data
+        path = Path(td) / "input.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return data, path
+
+    def test_default_html_output_filename_in_temp_cwd(self):
+        with tempfile.TemporaryDirectory() as td:
+            data, path = self._input(td)
+            with mock.patch.dict(os.environ, {}, clear=True):
+                rc, stdout, stderr, fetch = self._run(
+                    ["--input-json", str(path), "--format", "html"], td
+                )
+            self.assertEqual(rc, 0, stderr)
+            self.assertEqual(stderr, "")
+            fetch.assert_not_called()
+            out = Path(td) / "report.html"
+            self.assertTrue(out.exists())
+            self.assertFalse((Path(td) / "report.md").exists())
+            self.assertEqual(
+                out.read_text(encoding="utf-8"),
+                fetch_report.render_report_html(data),
+            )
+            self.assertIn("report.html written", stdout)
+
+    def test_format_equals_html(self):
+        with tempfile.TemporaryDirectory() as td:
+            data, path = self._input(td)
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--format=html"], td
+            )
+            self.assertEqual(rc, 0, stderr)
+            self.assertIn("report.html written", stdout)
+            self.assertEqual(
+                (Path(td) / "report.html").read_text(encoding="utf-8"),
+                fetch_report.render_report_html(data),
+            )
+
+    def test_stdout_html(self):
+        with tempfile.TemporaryDirectory() as td:
+            data, path = self._input(td)
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--format", "html", "--stdout"],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            self.assertEqual(
+                stdout,
+                fetch_report.render_report_html(data).rstrip("\n") + "\n",
+            )
+            self.assertFalse((Path(td) / "report.html").exists())
+            self.assertFalse((Path(td) / "report.md").exists())
+
+    def test_invalid_duplicate_and_missing_format_errors(self):
+        cases = [
+            ["--format"],
+            ["--format="],
+            ["--format", "--stdout"],
+            ["--format", "pdf"],
+            ["--format=pdf"],
+            ["--format", "md", "--format=html"],
+            ["--format=md", "--format", "html"],
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            _, path = self._input(td)
+            for extra in cases:
+                with self.subTest(extra=extra):
+                    rc, stdout, stderr, _ = self._run(
+                        ["--input-json", str(path), *extra], td
+                    )
+                    self.assertEqual(rc, 1)
+                    self.assertEqual(stdout, "")
+                    lines = stderr.splitlines()
+                    self.assertTrue(lines[0].startswith("error: "))
+                    self.assertIn("usage:", stderr)
+                    self.assertNotIn("Traceback", stderr)
+                    self.assertFalse((Path(td) / "report.html").exists())
+                    self.assertFalse((Path(td) / "report.md").exists())
+
+    def test_check_with_explicit_format_html(self):
+        with tempfile.TemporaryDirectory() as td:
+            data, path = self._input(td)
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--check", "--format", "html"],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            report = fetch_report.render_report_html(data)
+            self.assertEqual(
+                summary,
+                {
+                    "ok": True,
+                    "format": "html",
+                    "lines": report.count("\n") + 1,
+                    "chars": len(report),
+                    "discussions_total": 1,
+                    "discussions_rendered": 1,
+                },
+            )
+            self.assertFalse((Path(td) / "report.html").exists())
+
+    def test_check_without_format_has_no_format_field(self):
+        with tempfile.TemporaryDirectory() as td:
+            data, path = self._input(td)
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--check"], td
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            self.assertNotIn("format", summary)
+            self.assertEqual(
+                summary,
+                fetch_report.summarize_report(
+                    data, fetch_report.render_report(data)
+                ),
+            )
+
+    def test_md_default_unchanged_spot_check(self):
+        with tempfile.TemporaryDirectory() as td:
+            data, path = self._input(td)
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path)], td
+            )
+            self.assertEqual(rc, 0, stderr)
+            self.assertEqual(
+                (Path(td) / "report.md").read_text(encoding="utf-8"),
+                fetch_report.render_report(data),
+            )
+            self.assertIn("report.md written", stdout)
+            self.assertFalse((Path(td) / "report.html").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

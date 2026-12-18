@@ -9,6 +9,7 @@ Usage:
 Environment:
   RESEARCH_API_BASE   worker base URL (required in network mode, no default)
 """
+import html
 import json
 import os
 import re
@@ -88,8 +89,8 @@ def clip_body_text(text: str, limit: int) -> str:
     return cleaned
 
 
-def safe_url(value: str):
-    """Return an escaped http(s) URL with a host, or None if it is unsafe."""
+def _safe_url_text(value: str):
+    """Return a collapsed http(s) URL with a host, or None if it is unsafe."""
     text = _collapse_whitespace(value)
     if not text:
         return None
@@ -99,6 +100,14 @@ def safe_url(value: str):
     except ValueError:
         return None
     if parts.scheme not in ("http", "https") or not host:
+        return None
+    return text
+
+
+def safe_url(value: str):
+    """Return an escaped http(s) URL with a host, or None if it is unsafe."""
+    text = _safe_url_text(value)
+    if text is None:
         return None
     return esc_md(text)
 
@@ -216,8 +225,8 @@ def fetch_json(url: str, opener=None) -> object:
         raise ReportError("response is not valid JSON") from exc
 
 
-def render_report(data: dict) -> str:
-    """Validate an API payload and render it as report.md text."""
+def _validate_report_data(data):
+    """Validate an API payload and return (research, dict-only discussions)."""
     if not isinstance(data, dict):
         raise ReportError("response is not a JSON object")
     if not data.get("ok"):
@@ -228,8 +237,12 @@ def render_report(data: dict) -> str:
     discussions = data.get("discussions", [])
     if not isinstance(discussions, list):
         raise ReportError("response discussions is not a list")
+    return research, [d for d in discussions if isinstance(d, dict)]
 
-    r = research
+
+def render_report(data: dict) -> str:
+    """Validate an API payload and render it as report.md text."""
+    r, discussions = _validate_report_data(data)
     lines = [
         f"# 研究项目：{one_line(r.get('project_name'))}",
         "",
@@ -246,7 +259,6 @@ def render_report(data: dict) -> str:
         notes = clip_body_text(r["notes"], MAX_NOTES_CHARS)
         lines += ["", "## 研究目标", esc_md(notes)]
 
-    discussions = [d for d in discussions if isinstance(d, dict)]
     if discussions:
         lines += ["", "## 三角色辩论记录", ""]
         for d in discussions[:MAX_DISCUSSIONS]:
@@ -276,7 +288,103 @@ def render_report(data: dict) -> str:
     return "\n".join(lines)
 
 
-def summarize_report(data: dict, report: str) -> dict:
+def _esc_html(text: str) -> str:
+    return html.escape(str(text if text is not None else ""), quote=True)
+
+
+def _html_line(text: str) -> str:
+    """Normalize untrusted text to one escaped HTML line."""
+    return _esc_html(_collapse_whitespace(text))
+
+
+def _render_html_paragraphs(text: str) -> str:
+    """Render plain body text as escaped paragraphs with single-line breaks."""
+    paragraphs = re.split(r"\n[ \t]*\n+", text)
+    rendered = []
+    for paragraph in paragraphs:
+        if not paragraph:
+            continue
+        escaped = _esc_html(paragraph).replace("\n", "<br>\n")
+        rendered.append(f"<p>{escaped}</p>")
+    return "\n".join(rendered)
+
+
+def render_report_html(data: dict) -> str:
+    """Validate an API payload and render it as a standalone HTML5 document."""
+    r, discussions = _validate_report_data(data)
+    project = _html_line(r.get("project_name"))
+    title = f"研究项目：{project}"
+    body = [
+        f"<h1>{title}</h1>",
+        '<ul class="meta">',
+        f"  <li>提交人：{_html_line(r.get('user_name') or '匿名')}</li>",
+        f"  <li>提交时间：{_html_line(str(r.get('created_at') or '')[:16])}</li>",
+        f"  <li>状态：{_html_line(r.get('status') or 'pending')}</li>",
+    ]
+    url_text = _safe_url_text(r.get("project_url"))
+    if url_text:
+        href = _esc_html(url_text)
+        body.append(f'  <li>链接：<a href="{href}">{href}</a></li>')
+    if r.get("source"):
+        body.append(f"  <li>来源：{_html_line(r['source'])}</li>")
+    body.append("</ul>")
+    if r.get("notes"):
+        notes = clip_body_text(r["notes"], MAX_NOTES_CHARS)
+        body += ["<h2>研究目标</h2>", _render_html_paragraphs(notes)]
+
+    if discussions:
+        body.append("<h2>三角色辩论记录</h2>")
+        for d in discussions[:MAX_DISCUSSIONS]:
+            persona = d.get("persona")
+            p = (
+                PERSONA_NAMES[persona]
+                if isinstance(persona, str) and persona in PERSONA_NAMES
+                else _collapse_whitespace(persona if persona is not None else "?")
+            )
+            phase = d.get("phase")
+            ph = (
+                PHASE_LABELS[phase]
+                if isinstance(phase, str) and phase in PHASE_LABELS
+                else _collapse_whitespace(phase if phase is not None else "?")
+            )
+            content = clip_body_text(d.get("content", ""), MAX_DISCUSSION_CHARS)
+            rendered_content = _render_html_paragraphs(content)
+            if not rendered_content:
+                rendered_content = "<p>（无内容）</p>"
+            body += [
+                '<section class="discussion">',
+                f"<h3>{_esc_html(p)} · {_esc_html(ph)}</h3>",
+                rendered_content,
+                "</section>",
+            ]
+        remaining = len(discussions) - MAX_DISCUSSIONS
+        if remaining > 0:
+            body.append(f"<p>（另有 {remaining} 条记录未渲染）</p>")
+
+    return "\n".join(
+        [
+            "<!DOCTYPE html>",
+            '<html lang="zh-CN">',
+            "<head>",
+            '<meta charset="utf-8">',
+            f"<title>{title}</title>",
+            "<style>",
+            "body { font-family: sans-serif; line-height: 1.6; margin: 2rem auto; max-width: 900px; padding: 0 1rem; }",
+            "h1, h2, h3 { line-height: 1.3; }",
+            ".meta { list-style: none; padding: 0; }",
+            ".discussion { border-top: 1px solid #ddd; padding-top: 1rem; margin-top: 1rem; }",
+            "</style>",
+            "</head>",
+            "<body>",
+            *body,
+            "</body>",
+            "</html>",
+            "",
+        ]
+    )
+
+
+def summarize_report(data: dict, report: str, fmt=None) -> dict:
     """Machine-readable summary of a successfully rendered report.
 
     Counts mirror render_report: non-object discussion entries are
@@ -285,13 +393,16 @@ def summarize_report(data: dict, report: str) -> dict:
     discussions = data.get("discussions", []) if isinstance(data, dict) else []
     total = sum(1 for d in discussions if isinstance(d, dict)) \
         if isinstance(discussions, list) else 0
-    return {
+    summary = {
         "ok": True,
         "lines": report.count("\n") + 1 if report else 0,
         "chars": len(report),
         "discussions_total": total,
         "discussions_rendered": min(total, MAX_DISCUSSIONS),
     }
+    if fmt is not None:
+        summary["format"] = fmt
+    return summary
 
 
 def _output_mode(path: str) -> int:
@@ -335,7 +446,7 @@ USAGE = """\
 usage: fetch_report.py <research_id>
        fetch_report.py [<research_id>] --input-json PATH
 
-Render a research report to report.md (or --output PATH / --stdout).
+Render a research report to report.md or report.html (or --output PATH / --stdout).
 
 positional arguments:
   research_id          required in network mode; optional in offline mode
@@ -343,11 +454,13 @@ positional arguments:
 options:
   --input-json PATH    render local JSON from PATH instead of fetching
                        (use - to read from stdin); no network access
-  --stdout             write the rendered markdown to stdout instead of
-                       creating report.md
-  --output PATH        write the rendered markdown to PATH instead of
-                       report.md (parent directory must already exist;
-                       cannot be combined with --stdout)
+  --format FORMAT      output format: md (default) or html
+                       (also accepts --format=md or --format=html)
+  --stdout             write the rendered output to stdout instead of
+                       creating report.md or report.html
+  --output PATH        write the rendered output to PATH instead of
+                       report.md or report.html (parent directory must
+                       already exist; cannot be combined with --stdout)
   --check              validate and render in memory, print a one-line
                        JSON summary to stdout, and write no file
                        (cannot be combined with --stdout or --output)
@@ -362,6 +475,7 @@ def _parse_args(args):
     to_stdout = False
     output = None
     check = False
+    fmt = None
     i = 0
     while i < len(args):
         arg = args[i]
@@ -377,6 +491,20 @@ def _parse_args(args):
             if to_stdout:
                 raise ValueError("--stdout specified more than once")
             to_stdout = True
+            i += 1
+        elif arg == "--format":
+            if i + 1 >= len(args) or not args[i + 1] or args[i + 1].startswith("--"):
+                raise ValueError("--format requires a value")
+            if fmt is not None:
+                raise ValueError("--format specified more than once")
+            fmt = args[i + 1]
+            i += 2
+        elif arg.startswith("--format="):
+            if fmt is not None:
+                raise ValueError("--format specified more than once")
+            fmt = arg.split("=", 1)[1]
+            if not fmt:
+                raise ValueError("--format requires a value")
             i += 1
         elif arg == "--output":
             if i + 1 >= len(args) or not args[i + 1] or args[i + 1].startswith("--"):
@@ -420,13 +548,23 @@ def _parse_args(args):
         raise ValueError("--check cannot be combined with --stdout")
     if check and output is not None:
         raise ValueError("--check cannot be combined with --output")
-    return input_json, positionals, show_help, to_stdout, output, check
+    if fmt is not None and fmt not in ("md", "html"):
+        raise ValueError("--format must be md or html")
+    return input_json, positionals, show_help, to_stdout, output, check, fmt
 
 
 def main(argv=None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     try:
-        input_json, positionals, show_help, to_stdout, output, check = _parse_args(args)
+        (
+            input_json,
+            positionals,
+            show_help,
+            to_stdout,
+            output,
+            check,
+            requested_format,
+        ) = _parse_args(args)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         print(USAGE, file=sys.stderr, end="")
@@ -434,6 +572,9 @@ def main(argv=None) -> int:
     if show_help:
         print(USAGE, end="")
         return 0
+    fmt = requested_format or "md"
+    default_output = "report.html" if fmt == "html" else "report.md"
+    target_output = output or default_output
 
     if input_json is None:
         if len(positionals) != 1:
@@ -451,13 +592,19 @@ def main(argv=None) -> int:
         else:
             base = validate_base(os.environ.get("RESEARCH_API_BASE", ""))
             data = fetch_json(f"{base}/news/api/research/{research_id}")
-        report = render_report(data)
+        if fmt == "html":
+            report = render_report_html(data)
+        else:
+            report = render_report(data)
         if check:
-            print(json.dumps(summarize_report(data, report), sort_keys=True))
+            summary = summarize_report(
+                data, report, fmt if requested_format is not None else None
+            )
+            print(json.dumps(summary, sort_keys=True))
         elif to_stdout:
             sys.stdout.write(report.rstrip("\n") + "\n")
         else:
-            write_report(report, output or "report.md")
+            write_report(report, target_output)
     except (ValueError, ReportError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -466,7 +613,9 @@ def main(argv=None) -> int:
         return 1
 
     if not to_stdout and not check:
-        print(f"{output or 'report.md'} written ({report.count(chr(10)) + 1} lines)")
+        print(
+            f"{target_output} written ({report.count(chr(10)) + 1} lines)"
+        )
     return 0
 
 
