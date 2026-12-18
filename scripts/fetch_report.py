@@ -4,7 +4,7 @@
 Usage:
   python fetch_report.py <research_id>
   python fetch_report.py [<research_id>] --input-json PATH
-  python fetch_report.py ... --stdout   # print markdown instead of report.md
+  python fetch_report.py ... --stdout   # print rendered report to stdout
   python fetch_report.py ... --check    # validate + JSON summary, write nothing
 Environment:
   RESEARCH_API_BASE   worker base URL (required in network mode, no default)
@@ -364,6 +364,74 @@ def render_report(data: dict, toc: bool = False) -> str:
     return "\n".join(lines)
 
 
+def _render_text_line(text: str) -> str:
+    """Normalize untrusted text to one literal plain-text line."""
+    return _collapse_whitespace(text)
+
+
+def render_report_text(data: dict, toc: bool = False) -> str:
+    """Validate an API payload and render it as plain text."""
+    r, discussions = _validate_report_data(data)
+    title_plain = f"研究项目：{_render_text_line(r.get('project_name'))}"
+
+    notes_present = bool(r.get("notes"))
+    notes = (
+        clip_body_text(r["notes"], MAX_NOTES_CHARS) if notes_present else None
+    )
+
+    rendered_discussions = []
+    if discussions:
+        for d in discussions[:MAX_DISCUSSIONS]:
+            _, p_plain, _, ph_plain = _discussion_heading_parts(d)
+            content = clip_body_text(d.get("content", ""), MAX_DISCUSSION_CHARS)
+            rendered_discussions.append(
+                (f"{p_plain} · {ph_plain}", content)
+            )
+
+    headings = [(1, title_plain)]
+    if notes_present:
+        headings.append((2, "研究目标"))
+    if discussions:
+        headings.append((2, "三角色辩论记录"))
+        for plain_heading, _ in rendered_discussions:
+            headings.append((3, plain_heading))
+
+    lines = [
+        title_plain,
+        "",
+        f"- 提交人：{_render_text_line(r.get('user_name') or '匿名')}",
+        f"- 提交时间：{_render_text_line(str(r.get('created_at') or '')[:16])}",
+        f"- 状态：{_render_text_line(r.get('status') or 'pending')}",
+    ]
+    project_url = _safe_url_text(r.get("project_url"))
+    if project_url:
+        lines.append(f"- 链接：{project_url}")
+    if r.get("source"):
+        lines.append(f"- 来源：{_render_text_line(r['source'])}")
+    if toc:
+        lines += ["", "目录", ""]
+        for level, plain_heading in headings:
+            indent = "  " * (level - 1)
+            lines.append(f"{indent}- {plain_heading}")
+    if notes_present:
+        lines += ["", "研究目标", notes]
+
+    if discussions:
+        lines += ["", "三角色辩论记录", ""]
+        for plain_heading, content in rendered_discussions:
+            lines += [
+                plain_heading,
+                "",
+                content or "（无内容）",
+                "",
+            ]
+        remaining = len(discussions) - MAX_DISCUSSIONS
+        if remaining > 0:
+            lines += [f"（另有 {remaining} 条记录未渲染）", ""]
+
+    return "\n".join(lines)
+
+
 def _esc_html(text: str) -> str:
     return html.escape(str(text if text is not None else ""), quote=True)
 
@@ -565,7 +633,8 @@ USAGE = """\
 usage: fetch_report.py <research_id>
        fetch_report.py [<research_id>] --input-json PATH
 
-Render a research report to report.md or report.html (or --output PATH / --stdout).
+Render a research report to report.md, report.html, or report.txt
+(or --output PATH / --stdout).
 
 positional arguments:
   research_id          required in network mode; optional in offline mode
@@ -573,19 +642,21 @@ positional arguments:
 options:
   --input-json PATH    render local JSON from PATH instead of fetching
                        (use - to read from stdin); no network access
-  --format FORMAT      output format: md (default) or html
-                       (also accepts --format=md or --format=html)
+  --format FORMAT      output format: md (default), html, or txt
+                       (also accepts --format=md, --format=html, or
+                       --format=txt)
   --stdout             write the rendered output to stdout instead of
-                       creating report.md or report.html
+                       creating report.md, report.html, or report.txt
   --output PATH        write the rendered output to PATH instead of
-                       report.md or report.html (parent directory must
-                       already exist; cannot be combined with --stdout)
+                       report.md, report.html, or report.txt (parent
+                       directory must already exist; cannot be combined
+                       with --stdout)
   --check              validate and render in memory, print a one-line
                        JSON summary to stdout, and write no file
                        (cannot be combined with --stdout or --output)
-  --toc                include a table of contents near the top with
-                       anchors: GitHub-style links in Markdown and id
-                       attributes on headings in HTML
+  --toc                include a table of contents near the top:
+                       GitHub-style links in Markdown, id attributes on
+                       headings in HTML, and plain lines in txt
   -h, --help           show this help message and exit
 """
 
@@ -678,8 +749,8 @@ def _parse_args(args):
         raise ValueError("--check cannot be combined with --stdout")
     if check and output is not None:
         raise ValueError("--check cannot be combined with --output")
-    if fmt is not None and fmt not in ("md", "html"):
-        raise ValueError("--format must be md or html")
+    if fmt is not None and fmt not in ("md", "html", "txt"):
+        raise ValueError("--format must be md, html, or txt")
     return (
         input_json,
         positionals,
@@ -713,7 +784,10 @@ def main(argv=None) -> int:
         print(USAGE, end="")
         return 0
     fmt = requested_format or "md"
-    default_output = "report.html" if fmt == "html" else "report.md"
+    default_output = {
+        "html": "report.html",
+        "txt": "report.txt",
+    }.get(fmt, "report.md")
     target_output = output or default_output
 
     if input_json is None:
@@ -734,6 +808,8 @@ def main(argv=None) -> int:
             data = fetch_json(f"{base}/news/api/research/{research_id}")
         if fmt == "html":
             report = render_report_html(data, toc=toc)
+        elif fmt == "txt":
+            report = render_report_text(data, toc=toc)
         else:
             report = render_report(data, toc=toc)
         if check:

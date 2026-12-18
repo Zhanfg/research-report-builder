@@ -1053,6 +1053,168 @@ class HtmlRenderTests(unittest.TestCase):
                 self.assertEqual(str(html_ctx.exception), str(md_ctx.exception))
 
 
+class TextRenderTests(unittest.TestCase):
+    def test_plain_text_content_without_markdown_or_html_artifacts(self):
+        data = {
+            "ok": True,
+            "research": {
+                "project_name": "**Alpha** <b>tag</b>",
+                "user_name": "Bob & Alice",
+                "created_at": "2026-01-02T03:04:05Z",
+                "status": "done",
+                "project_url": "https://example.com/a_b?x=1&y=2",
+                "source": "web [src](x)",
+                "notes": "goal *with* <i>markup</i> & symbols",
+            },
+            "discussions": [
+                {
+                    "persona": "xulan",
+                    "phase": "blind",
+                    "content": "memo **bold** [link](x) <script>x</script> &",
+                },
+            ],
+        }
+        out = fetch_report.render_report_text(data)
+        self.assertIn("研究项目：**Alpha** <b>tag</b>", out)
+        self.assertIn("- 提交人：Bob & Alice", out)
+        self.assertIn("- 提交时间：2026-01-02T03:04", out)
+        self.assertIn("- 状态：done", out)
+        self.assertIn("- 链接：https://example.com/a_b?x=1&y=2", out)
+        self.assertIn("- 来源：web [src](x)", out)
+        self.assertIn("研究目标", out)
+        self.assertIn("goal *with* <i>markup</i> & symbols", out)
+        self.assertIn("三角色辩论记录", out)
+        self.assertIn("许岚（探索者 EXPLORER） · 独立 memo", out)
+        self.assertIn(
+            "memo **bold** [link](x) <script>x</script> &", out
+        )
+        self.assertNotIn("# ", out)
+        self.assertNotIn("<p>", out)
+        self.assertNotIn("&lt;", out)
+        self.assertNotIn("&amp;", out)
+        self.assertNotIn("\\*", out)
+        self.assertNotIn("\\[", out)
+        self.assertNotIn("\\<", out)
+
+    def test_safe_url_is_literal_and_unsafe_url_is_omitted(self):
+        safe = fetch_report.render_report_text(
+            {
+                "ok": True,
+                "research": {
+                    "project_name": "P",
+                    "project_url": "https://example.com/a_b?x=1&y=2",
+                },
+            }
+        )
+        self.assertIn("- 链接：https://example.com/a_b?x=1&y=2", safe)
+        self.assertNotIn("\\_", safe)
+        for url in [
+            "javascript:alert(1)",
+            "data:text/html,hi",
+            "file:///etc/passwd",
+            "https:///no-host",
+            "//example.com/x",
+            "ftp://example.com/x",
+        ]:
+            with self.subTest(url=url):
+                out = fetch_report.render_report_text(
+                    {
+                        "ok": True,
+                        "research": {"project_name": "P", "project_url": url},
+                    }
+                )
+                self.assertNotIn("链接：", out)
+                self.assertNotIn(url, out)
+
+    def test_discussion_cap_and_remaining_note(self):
+        discussions = [
+            {"persona": "xulan", "phase": "blind", "content": f"m{i}"}
+            for i in range(55)
+        ]
+        data = {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": discussions + ["junk"],
+        }
+        out = fetch_report.render_report_text(data)
+        self.assertEqual(
+            out.count("许岚（探索者 EXPLORER） · 独立 memo"), 50
+        )
+        self.assertIn("（另有 5 条记录未渲染）", out)
+        self.assertNotIn("m50", out)
+
+    def test_truncation_marker_preserved(self):
+        data = {
+            "ok": True,
+            "research": {"project_name": "P", "notes": "b" * 20001},
+            "discussions": [
+                {
+                    "persona": "xulan",
+                    "phase": "blind",
+                    "content": "a" * 20001,
+                }
+            ],
+        }
+        out = fetch_report.render_report_text(data)
+        self.assertIn("b" * 20000 + "…（已截断）", out)
+        self.assertIn("a" * 20000 + "…（已截断）", out)
+        self.assertNotIn("a" * 20001, out)
+
+    def test_control_chars_stripped_and_one_line_fields_collapsed(self):
+        data = {
+            "ok": True,
+            "research": {
+                "project_name": "P\n# Injected\x00\x1b",
+                "notes": "goal",
+            },
+            "discussions": [
+                {
+                    "persona": "evil\n# injected",
+                    "phase": "x|y\n- fake",
+                    "content": "c\x00d\nnext",
+                }
+            ],
+        }
+        out = fetch_report.render_report_text(data)
+        self.assertIn("研究项目：P # Injected", out)
+        self.assertIn("evil # injected · x|y - fake", out)
+        self.assertIn("cd\nnext", out)
+        for ch in ["\x00", "\x1b"]:
+            self.assertNotIn(ch, out)
+        self.assertNotIn("\n# Injected", out)
+        self.assertNotIn("\n# injected", out)
+        self.assertNotIn("\n- fake", out)
+        self.assertNotIn("<script>", out)
+
+    def test_empty_content_falls_back_to_placeholder(self):
+        out = fetch_report.render_report_text(
+            {
+                "ok": True,
+                "research": {"project_name": "P"},
+                "discussions": [
+                    {"persona": "xulan", "phase": "blind", "content": ""}
+                ],
+            }
+        )
+        self.assertIn("（无内容）", out)
+
+    def test_invalid_payload_errors_match_render_report(self):
+        cases = [
+            [],
+            {"ok": False, "error": "boom"},
+            {"ok": True},
+            {"ok": True, "research": []},
+            {"ok": True, "research": {}, "discussions": {}},
+        ]
+        for data in cases:
+            with self.subTest(data=data):
+                with self.assertRaises(fetch_report.ReportError) as md_ctx:
+                    fetch_report.render_report(data)
+                with self.assertRaises(fetch_report.ReportError) as txt_ctx:
+                    fetch_report.render_report_text(data)
+                self.assertEqual(str(txt_ctx.exception), str(md_ctx.exception))
+
+
 class FormatCliTests(unittest.TestCase):
     _run = OfflineInputTests._run
 
@@ -1174,6 +1336,64 @@ class FormatCliTests(unittest.TestCase):
                 ),
             )
 
+    def test_default_txt_output_filename_in_temp_cwd(self):
+        with tempfile.TemporaryDirectory() as td:
+            data, path = self._input(td)
+            with mock.patch.dict(os.environ, {}, clear=True):
+                rc, stdout, stderr, fetch = self._run(
+                    ["--input-json", str(path), "--format", "txt"], td
+                )
+            self.assertEqual(rc, 0, stderr)
+            self.assertEqual(stderr, "")
+            fetch.assert_not_called()
+            out = Path(td) / "report.txt"
+            self.assertTrue(out.exists())
+            self.assertFalse((Path(td) / "report.md").exists())
+            self.assertFalse((Path(td) / "report.html").exists())
+            self.assertEqual(
+                out.read_text(encoding="utf-8"),
+                fetch_report.render_report_text(data),
+            )
+            self.assertIn("report.txt written", stdout)
+
+    def test_format_equals_txt_stdout(self):
+        with tempfile.TemporaryDirectory() as td:
+            data, path = self._input(td)
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--format=txt", "--stdout"], td
+            )
+            self.assertEqual(rc, 0, stderr)
+            self.assertEqual(
+                stdout,
+                fetch_report.render_report_text(data).rstrip("\n") + "\n",
+            )
+            self.assertFalse((Path(td) / "report.txt").exists())
+            self.assertFalse((Path(td) / "report.md").exists())
+            self.assertFalse((Path(td) / "report.html").exists())
+
+    def test_check_with_explicit_format_txt(self):
+        with tempfile.TemporaryDirectory() as td:
+            data, path = self._input(td)
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--check", "--format", "txt"],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            report = fetch_report.render_report_text(data)
+            self.assertEqual(
+                summary,
+                {
+                    "ok": True,
+                    "format": "txt",
+                    "lines": report.count("\n") + 1,
+                    "chars": len(report),
+                    "discussions_total": 1,
+                    "discussions_rendered": 1,
+                },
+            )
+            self.assertFalse((Path(td) / "report.txt").exists())
+
     def test_md_default_unchanged_spot_check(self):
         with tempfile.TemporaryDirectory() as td:
             data, path = self._input(td)
@@ -1253,6 +1473,28 @@ class TocTests(unittest.TestCase):
         self.assertEqual(capped.count(f'<a href="#{base}'), 50)
         self.assertIn(f'<a href="#{base}-49">', capped)
         self.assertNotIn(f'<a href="#{base}-50">', capped)
+
+    def test_txt_toc_lists_plain_titles_without_links(self):
+        data = offline_payload()
+        report = fetch_report.render_report_text(data, toc=True)
+        self.assertIn("目录", report)
+        self.assertIn("- 研究项目：Offline", report)
+        self.assertIn("  - 研究目标", report)
+        self.assertIn("  - 三角色辩论记录", report)
+        self.assertIn(
+            "    - 许岚（探索者 EXPLORER） · 独立 memo", report
+        )
+        self.assertNotIn("](#", report)
+        self.assertNotIn("(#", report)
+        self.assertNotIn("href=", report)
+
+        data["discussions"] = [
+            {"persona": "xulan", "phase": "blind", "content": f"m{i}"}
+            for i in range(55)
+        ]
+        capped = fetch_report.render_report_text(data, toc=True)
+        self.assertEqual(capped.count("    - 许岚"), 50)
+        self.assertIn("（另有 5 条记录未渲染）", capped)
 
     def test_default_output_without_toc_is_unchanged(self):
         data = offline_payload()
