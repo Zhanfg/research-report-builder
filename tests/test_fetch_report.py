@@ -1189,5 +1189,231 @@ class FormatCliTests(unittest.TestCase):
             self.assertFalse((Path(td) / "report.html").exists())
 
 
+class TocTests(unittest.TestCase):
+    _run = OfflineInputTests._run
+
+    def _input(self, td, data=None):
+        data = offline_payload() if data is None else data
+        path = Path(td) / "input.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return data, path
+
+    def test_markdown_toc_links_and_discussion_cap(self):
+        data = offline_payload()
+        report = fetch_report.render_report(data, toc=True)
+        base = "许岚探索者-explorer--独立-memo"
+        self.assertIn("## 目录", report)
+        self.assertIn("- [研究项目：Offline](#研究项目offline)", report)
+        self.assertIn("  - [研究目标](#研究目标)", report)
+        self.assertIn("  - [三角色辩论记录](#三角色辩论记录)", report)
+        self.assertIn(
+            f"    - [许岚（探索者 EXPLORER） · 独立 memo](#{base})",
+            report,
+        )
+
+        data["discussions"] = [
+            {"persona": "xulan", "phase": "blind", "content": f"m{i}"}
+            for i in range(55)
+        ]
+        capped = fetch_report.render_report(data, toc=True)
+        self.assertEqual(capped.count("    - [许岚"), 50)
+        self.assertIn(f"(#{base}-49)", capped)
+        self.assertNotIn(f"(#{base}-50)", capped)
+        self.assertIn("（另有 5 条记录未渲染）", capped)
+
+    def test_html_toc_links_and_heading_ids(self):
+        data = offline_payload()
+        out = fetch_report.render_report_html(data, toc=True)
+        base = "许岚探索者-explorer--独立-memo"
+        self.assertIn('<nav class="toc" aria-label="目录">', out)
+        self.assertIn('<h2 id="目录">目录</h2>', out)
+        self.assertIn(
+            '<h1 id="研究项目offline">研究项目：Offline</h1>', out
+        )
+        self.assertIn('<h2 id="研究目标">研究目标</h2>', out)
+        self.assertIn('<h2 id="三角色辩论记录">三角色辩论记录</h2>', out)
+        self.assertIn(
+            f'<h3 id="{base}">许岚（探索者 EXPLORER） · 独立 memo</h3>',
+            out,
+        )
+        self.assertIn(
+            '<a href="#研究项目offline">研究项目：Offline</a>', out
+        )
+        self.assertIn('<a href="#研究目标">研究目标</a>', out)
+        self.assertIn(
+            f'<a href="#{base}">许岚（探索者 EXPLORER） · 独立 memo</a>',
+            out,
+        )
+
+        data["discussions"] = [
+            {"persona": "xulan", "phase": "blind", "content": f"m{i}"}
+            for i in range(55)
+        ]
+        capped = fetch_report.render_report_html(data, toc=True)
+        self.assertEqual(capped.count(f'<a href="#{base}'), 50)
+        self.assertIn(f'<a href="#{base}-49">', capped)
+        self.assertNotIn(f'<a href="#{base}-50">', capped)
+
+    def test_default_output_without_toc_is_unchanged(self):
+        data = offline_payload()
+        md = fetch_report.render_report(data)
+        html = fetch_report.render_report_html(data)
+        self.assertEqual(md, fetch_report.render_report(data, toc=False))
+        self.assertEqual(
+            html, fetch_report.render_report_html(data, toc=False)
+        )
+        self.assertNotIn("## 目录", md)
+        self.assertNotIn('id="', html)
+        self.assertNotIn("<nav", html)
+
+    def test_cli_toc_composes_with_output_modes(self):
+        with tempfile.TemporaryDirectory() as td:
+            data, path = self._input(td)
+            rc, stdout, stderr, fetch = self._run(
+                ["--input-json", str(path), "--toc", "--stdout"], td
+            )
+            self.assertEqual(rc, 0, stderr)
+            fetch.assert_not_called()
+            self.assertEqual(
+                stdout,
+                fetch_report.render_report(data, toc=True).rstrip("\n")
+                + "\n",
+            )
+
+            out = Path(td) / "with-toc.html"
+            rc, _, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--toc",
+                    "--format",
+                    "html",
+                    "--output",
+                    str(out),
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            self.assertEqual(
+                out.read_text(encoding="utf-8"),
+                fetch_report.render_report_html(data, toc=True),
+            )
+
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--toc", "--check"], td
+            )
+            self.assertEqual(rc, 0, stderr)
+            report = fetch_report.render_report(data, toc=True)
+            summary = json.loads(stdout)
+            self.assertEqual(summary["lines"], report.count("\n") + 1)
+            self.assertEqual(summary["chars"], len(report))
+
+    def test_toc_flag_rejected_forms(self):
+        cases = [
+            ["--toc", "--toc"],
+            ["--toc=x"],
+            ["--toc="],
+            ["--toc", "--toc=true"],
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            _, path = self._input(td)
+            for extra in cases:
+                with self.subTest(extra=extra):
+                    rc, stdout, stderr, _ = self._run(
+                        ["--input-json", str(path), *extra], td
+                    )
+                    self.assertEqual(rc, 1)
+                    self.assertEqual(stdout, "")
+                    self.assertTrue(
+                        stderr.splitlines()[0].startswith("error: ")
+                    )
+                    self.assertIn("usage:", stderr)
+                    self.assertNotIn("Traceback", stderr)
+                    self.assertFalse((Path(td) / "report.md").exists())
+
+    def test_markdown_toc_escaping_and_single_line_titles(self):
+        data = {
+            "ok": True,
+            "research": {
+                "project_name": "P\n# Injected\x00\x1b",
+                "notes": "goal",
+            },
+            "discussions": [
+                {
+                    "persona": 'evil\n# injected"><script>',
+                    "phase": "x|y\n- fake",
+                    "content": "hi",
+                }
+            ],
+        }
+        report = fetch_report.render_report(data, toc=True)
+        self.assertIn("## 目录", report)
+        self.assertIn(
+            "[研究项目：P \\# Injected](#研究项目p--injected)", report
+        )
+        self.assertIn(
+            '    - [evil \\# injected"\\>\\<script\\> · '
+            "x\\|y - fake](#evil--injectedscript--xy---fake)",
+            report,
+        )
+        for ch in ["\x00", "\x1b"]:
+            self.assertNotIn(ch, report)
+        self.assertNotIn("\n# Injected", report)
+        self.assertNotIn("\n# injected", report)
+        self.assertNotIn("\n- fake", report)
+        self.assertNotIn("<script>", report)
+        self.assertNotIn("\n>", report)
+
+    def test_html_toc_escaping_and_injection_titles(self):
+        data = {
+            "ok": True,
+            "research": {
+                "project_name": 'P"><script>alert(1)</script>\x00',
+                "notes": "goal",
+            },
+            "discussions": [
+                {
+                    "persona": '"><img src=x onerror="x">',
+                    "phase": "# <b>",
+                    "content": "hi",
+                }
+            ],
+        }
+        out = fetch_report.render_report_html(data, toc=True)
+        self.assertIn(
+            '<h1 id="研究项目pscriptalert1script">', out
+        )
+        self.assertIn(
+            '<a href="#研究项目pscriptalert1script">'
+            "研究项目：P&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;"
+            "</a>",
+            out,
+        )
+        self.assertNotIn("<script", out)
+        self.assertNotIn("<img", out)
+        self.assertNotIn("\x00", out)
+        self.assertIn("&lt;img", out)
+        self.assertIn("&quot;", out)
+
+    def test_duplicate_heading_slugs_get_suffixes(self):
+        discussions = [
+            {"persona": "xulan", "phase": "blind", "content": f"m{i}"}
+            for i in range(3)
+        ]
+        data = {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": discussions,
+        }
+        base = "许岚探索者-explorer--独立-memo"
+        md = fetch_report.render_report(data, toc=True)
+        for suffix in ["", "-1", "-2"]:
+            self.assertIn(f"(#{base}{suffix})", md)
+        html = fetch_report.render_report_html(data, toc=True)
+        for suffix in ["", "-1", "-2"]:
+            self.assertIn(f'<h3 id="{base}{suffix}">', html)
+            self.assertIn(f'<a href="#{base}{suffix}">', html)
+
+
 if __name__ == "__main__":
     unittest.main()
