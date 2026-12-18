@@ -29,7 +29,7 @@ python3 scripts/fetch_report.py --input-json payload.json --format html
 python3 scripts/fetch_report.py --input-json payload.json --format=html --stdout
 ```
 
-`--format` 支持 `md`(默认)与 `html`,也可写作 `--format=md|html`;默认输出文件分别为 `report.md` 与 `report.html`。`research_id` 仅在网络模式必填,离线模式可省略。`--check` 只校验并在内存中渲染,向 stdout 打印一行 JSON 摘要(`ok`/`lines`/`chars`/`discussions_total`/`discussions_rendered`;显式指定 `--format` 时额外包含 `format`,计数对应所选格式的渲染结果),不写任何文件;与 `--stdout`/`--output` 互斥,适合 CI 预检。`--output PATH` 可改输出路径(父目录须已存在,不自动创建;与 `--stdout` 互斥),默认仍为 `report.md` 或 `report.html`。离线输入上限为 8 MiB,超限、JSON 非法或结构无效时会以单行错误退出且不会留下不完整的输出文件。
+`--format` 支持 `md`(默认)与 `html`,也可写作 `--format=md|html`;默认输出文件分别为 `report.md` 与 `report.html`。`--toc` 会在报告顶部附近加入目录,列出主要章节与已渲染的辩论记录:Markdown 生成 GitHub 风格 slug 链接,HTML 为标题加上 `id` 属性,重复标题自动追加 `-1`/`-2` 后缀;不加 `--toc` 时输出与之前完全一致。`research_id` 仅在网络模式必填,离线模式可省略。`--check` 只校验并在内存中渲染,向 stdout 打印一行 JSON 摘要(`ok`/`lines`/`chars`/`discussions_total`/`discussions_rendered`;显式指定 `--format` 时额外包含 `format`,计数对应所选格式的渲染结果),不写任何文件;与 `--stdout`/`--output` 互斥,适合 CI 预检。`--output PATH` 可改输出路径(父目录须已存在,不自动创建;与 `--stdout` 互斥),默认仍为 `report.md` 或 `report.html`。离线输入上限为 8 MiB,超限、JSON 非法或结构无效时会以单行错误退出且不会留下不完整的输出文件。
 
 ## 部署步骤
 

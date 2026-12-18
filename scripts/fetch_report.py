@@ -240,11 +240,96 @@ def _validate_report_data(data):
     return research, [d for d in discussions if isinstance(d, dict)]
 
 
-def render_report(data: dict) -> str:
+_SLUG_STRIP_RE = re.compile(r"[^\w\- ]+")
+
+
+def _slug_base(text: str) -> str:
+    """Return a GitHub-style heading slug base from sanitized plain text."""
+    cleaned = _SLUG_STRIP_RE.sub("", _collapse_whitespace(text).lower())
+    return cleaned.replace(" ", "-")
+
+
+def _unique_slug(base: str, seen) -> str:
+    """Return base, or base-1/base-2/... when it has already been used."""
+    slug = base
+    if slug in seen:
+        n = 1
+        while f"{base}-{n}" in seen:
+            n += 1
+        slug = f"{base}-{n}"
+    seen.add(slug)
+    return slug
+
+
+def _assign_heading_slugs(plain_headings, toc: bool):
+    """Assign unique slugs in document order, accounting for the TOC heading."""
+    seen = set()
+    slugs = []
+    nav_slug = None
+    for i, plain in enumerate(plain_headings):
+        if toc and i == 1:
+            nav_slug = _unique_slug(_slug_base("目录"), seen)
+        slugs.append(_unique_slug(_slug_base(plain), seen))
+    if toc and nav_slug is None:
+        nav_slug = _unique_slug(_slug_base("目录"), seen)
+    return slugs, nav_slug
+
+
+def _discussion_heading_parts(d: dict):
+    """Return (markdown, plain, phase-markdown, phase-plain) heading fields."""
+    persona = d.get("persona")
+    if isinstance(persona, str) and persona in PERSONA_NAMES:
+        p_plain = PERSONA_NAMES[persona]
+        p_md = p_plain
+    else:
+        raw = persona if persona is not None else "?"
+        p_plain = _collapse_whitespace(raw)
+        p_md = one_line(raw)
+    phase = d.get("phase")
+    if isinstance(phase, str) and phase in PHASE_LABELS:
+        ph_plain = PHASE_LABELS[phase]
+        ph_md = ph_plain
+    else:
+        raw = phase if phase is not None else "?"
+        ph_plain = _collapse_whitespace(raw)
+        ph_md = one_line(raw)
+    return p_md, p_plain, ph_md, ph_plain
+
+
+def render_report(data: dict, toc: bool = False) -> str:
     """Validate an API payload and render it as report.md text."""
     r, discussions = _validate_report_data(data)
+    title_md = f"研究项目：{one_line(r.get('project_name'))}"
+    title_plain = f"研究项目：{_collapse_whitespace(r.get('project_name'))}"
+
+    notes_present = bool(r.get("notes"))
+    notes = (
+        clip_body_text(r["notes"], MAX_NOTES_CHARS) if notes_present else None
+    )
+
+    rendered_discussions = []
+    if discussions:
+        for d in discussions[:MAX_DISCUSSIONS]:
+            p_md, p_plain, ph_md, ph_plain = _discussion_heading_parts(d)
+            content = clip_body_text(d.get("content", ""), MAX_DISCUSSION_CHARS)
+            rendered_discussions.append(
+                (f"{p_md} · {ph_md}", f"{p_plain} · {ph_plain}", content)
+            )
+
+    headings = [(1, title_md, title_plain)]
+    if notes_present:
+        headings.append((2, "研究目标", "研究目标"))
+    if discussions:
+        headings.append((2, "三角色辩论记录", "三角色辩论记录"))
+        for md_heading, plain_heading, _ in rendered_discussions:
+            headings.append((3, md_heading, plain_heading))
+
+    slugs = []
+    if toc:
+        slugs, _ = _assign_heading_slugs([h[2] for h in headings], True)
+
     lines = [
-        f"# 研究项目：{one_line(r.get('project_name'))}",
+        f"# {title_md}",
         "",
         f"- 提交人：{one_line(r.get('user_name') or '匿名')}",
         f"- 提交时间：{one_line(str(r.get('created_at') or '')[:16])}",
@@ -255,28 +340,19 @@ def render_report(data: dict) -> str:
         lines.append(f"- 链接：{project_url}")
     if r.get("source"):
         lines.append(f"- 来源：{one_line(r['source'])}")
-    if r.get("notes"):
-        notes = clip_body_text(r["notes"], MAX_NOTES_CHARS)
+    if toc:
+        lines += ["", "## 目录", ""]
+        for (level, md_heading, _), slug in zip(headings, slugs):
+            indent = "  " * (level - 1)
+            lines.append(f"{indent}- [{md_heading}](#{slug})")
+    if notes_present:
         lines += ["", "## 研究目标", esc_md(notes)]
 
     if discussions:
         lines += ["", "## 三角色辩论记录", ""]
-        for d in discussions[:MAX_DISCUSSIONS]:
-            persona = d.get("persona")
-            p = (
-                PERSONA_NAMES[persona]
-                if isinstance(persona, str) and persona in PERSONA_NAMES
-                else one_line(persona if persona is not None else "?")
-            )
-            phase = d.get("phase")
-            ph = (
-                PHASE_LABELS[phase]
-                if isinstance(phase, str) and phase in PHASE_LABELS
-                else one_line(phase if phase is not None else "?")
-            )
-            content = clip_body_text(d.get("content", ""), MAX_DISCUSSION_CHARS)
+        for md_heading, _, content in rendered_discussions:
             lines += [
-                f"### {p} · {ph}",
+                f"### {md_heading}",
                 "",
                 esc_md(content) or "（无内容）",
                 "",
@@ -309,13 +385,55 @@ def _render_html_paragraphs(text: str) -> str:
     return "\n".join(rendered)
 
 
-def render_report_html(data: dict) -> str:
+def render_report_html(data: dict, toc: bool = False) -> str:
     """Validate an API payload and render it as a standalone HTML5 document."""
     r, discussions = _validate_report_data(data)
     project = _html_line(r.get("project_name"))
     title = f"研究项目：{project}"
+    title_plain = f"研究项目：{_collapse_whitespace(r.get('project_name'))}"
+
+    notes_present = bool(r.get("notes"))
+    notes = (
+        clip_body_text(r["notes"], MAX_NOTES_CHARS) if notes_present else None
+    )
+
+    rendered_discussions = []
+    if discussions:
+        for d in discussions[:MAX_DISCUSSIONS]:
+            _, p_plain, _, ph_plain = _discussion_heading_parts(d)
+            content = clip_body_text(d.get("content", ""), MAX_DISCUSSION_CHARS)
+            html_heading = f"{_esc_html(p_plain)} · {_esc_html(ph_plain)}"
+            plain_heading = f"{p_plain} · {ph_plain}"
+            rendered_discussions.append(
+                (html_heading, plain_heading, content)
+            )
+
+    headings = [(1, title, title_plain)]
+    if notes_present:
+        headings.append((2, "研究目标", "研究目标"))
+    if discussions:
+        headings.append((2, "三角色辩论记录", "三角色辩论记录"))
+        for html_heading, plain_heading, _ in rendered_discussions:
+            headings.append((3, html_heading, plain_heading))
+
+    if toc:
+        slugs, nav_slug = _assign_heading_slugs(
+            [h[2] for h in headings], True
+        )
+    else:
+        slugs, nav_slug = [], None
+
+    def heading_html(index):
+        level, inner, _ = headings[index]
+        if toc:
+            return (
+                f'<h{level} id="{_esc_html(slugs[index])}">'
+                f"{inner}</h{level}>"
+            )
+        return f"<h{level}>{inner}</h{level}>"
+
     body = [
-        f"<h1>{title}</h1>",
+        heading_html(0),
         '<ul class="meta">',
         f"  <li>提交人：{_html_line(r.get('user_name') or '匿名')}</li>",
         f"  <li>提交时间：{_html_line(str(r.get('created_at') or '')[:16])}</li>",
@@ -328,35 +446,36 @@ def render_report_html(data: dict) -> str:
     if r.get("source"):
         body.append(f"  <li>来源：{_html_line(r['source'])}</li>")
     body.append("</ul>")
-    if r.get("notes"):
-        notes = clip_body_text(r["notes"], MAX_NOTES_CHARS)
-        body += ["<h2>研究目标</h2>", _render_html_paragraphs(notes)]
+    if toc:
+        body.append('<nav class="toc" aria-label="目录">')
+        body.append(f'<h2 id="{_esc_html(nav_slug)}">目录</h2>')
+        body.append("<ul>")
+        for idx, (_, inner, _) in enumerate(headings):
+            body.append(
+                f'  <li><a href="#{_esc_html(slugs[idx])}">{inner}</a></li>'
+            )
+        body.append("</ul>")
+        body.append("</nav>")
+
+    hi = 1
+    if notes_present:
+        body += [heading_html(hi), _render_html_paragraphs(notes)]
+        hi += 1
 
     if discussions:
-        body.append("<h2>三角色辩论记录</h2>")
-        for d in discussions[:MAX_DISCUSSIONS]:
-            persona = d.get("persona")
-            p = (
-                PERSONA_NAMES[persona]
-                if isinstance(persona, str) and persona in PERSONA_NAMES
-                else _collapse_whitespace(persona if persona is not None else "?")
-            )
-            phase = d.get("phase")
-            ph = (
-                PHASE_LABELS[phase]
-                if isinstance(phase, str) and phase in PHASE_LABELS
-                else _collapse_whitespace(phase if phase is not None else "?")
-            )
-            content = clip_body_text(d.get("content", ""), MAX_DISCUSSION_CHARS)
+        body.append(heading_html(hi))
+        hi += 1
+        for html_heading, _, content in rendered_discussions:
             rendered_content = _render_html_paragraphs(content)
             if not rendered_content:
                 rendered_content = "<p>（无内容）</p>"
             body += [
                 '<section class="discussion">',
-                f"<h3>{_esc_html(p)} · {_esc_html(ph)}</h3>",
+                heading_html(hi),
                 rendered_content,
                 "</section>",
             ]
+            hi += 1
         remaining = len(discussions) - MAX_DISCUSSIONS
         if remaining > 0:
             body.append(f"<p>（另有 {remaining} 条记录未渲染）</p>")
@@ -464,6 +583,9 @@ options:
   --check              validate and render in memory, print a one-line
                        JSON summary to stdout, and write no file
                        (cannot be combined with --stdout or --output)
+  --toc                include a table of contents near the top with
+                       anchors: GitHub-style links in Markdown and id
+                       attributes on headings in HTML
   -h, --help           show this help message and exit
 """
 
@@ -476,6 +598,7 @@ def _parse_args(args):
     output = None
     check = False
     fmt = None
+    toc = False
     i = 0
     while i < len(args):
         arg = args[i]
@@ -487,6 +610,13 @@ def _parse_args(args):
                 raise ValueError("--check specified more than once")
             check = True
             i += 1
+        elif arg == "--toc":
+            if toc:
+                raise ValueError("--toc specified more than once")
+            toc = True
+            i += 1
+        elif arg.startswith("--toc="):
+            raise ValueError("--toc does not take a value")
         elif arg == "--stdout":
             if to_stdout:
                 raise ValueError("--stdout specified more than once")
@@ -550,7 +680,16 @@ def _parse_args(args):
         raise ValueError("--check cannot be combined with --output")
     if fmt is not None and fmt not in ("md", "html"):
         raise ValueError("--format must be md or html")
-    return input_json, positionals, show_help, to_stdout, output, check, fmt
+    return (
+        input_json,
+        positionals,
+        show_help,
+        to_stdout,
+        output,
+        check,
+        fmt,
+        toc,
+    )
 
 
 def main(argv=None) -> int:
@@ -564,6 +703,7 @@ def main(argv=None) -> int:
             output,
             check,
             requested_format,
+            toc,
         ) = _parse_args(args)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -593,9 +733,9 @@ def main(argv=None) -> int:
             base = validate_base(os.environ.get("RESEARCH_API_BASE", ""))
             data = fetch_json(f"{base}/news/api/research/{research_id}")
         if fmt == "html":
-            report = render_report_html(data)
+            report = render_report_html(data, toc=toc)
         else:
-            report = render_report(data)
+            report = render_report(data, toc=toc)
         if check:
             summary = summarize_report(
                 data, report, fmt if requested_format is not None else None
