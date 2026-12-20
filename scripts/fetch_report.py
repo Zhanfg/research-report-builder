@@ -571,6 +571,44 @@ def render_report_html(data: dict, toc: bool = False) -> str:
     )
 
 
+def render_report_json(data: dict) -> str:
+    """Validate an API payload and render it as a JSON document."""
+    r, discussions = _validate_report_data(data)
+
+    notes_present = bool(r.get("notes"))
+    notes = (
+        clip_body_text(r["notes"], MAX_NOTES_CHARS) if notes_present else None
+    )
+
+    rendered_discussions = []
+    for d in discussions[:MAX_DISCUSSIONS]:
+        _, p_plain, _, ph_plain = _discussion_heading_parts(d)
+        rendered_discussions.append(
+            {
+                "persona": p_plain,
+                "phase": ph_plain,
+                "content": clip_body_text(
+                    d.get("content", ""), MAX_DISCUSSION_CHARS
+                ),
+            }
+        )
+
+    source = r.get("source")
+    report = {
+        "project_name": _collapse_whitespace(r.get("project_name")),
+        "user_name": _collapse_whitespace(r.get("user_name") or "匿名"),
+        "created_at": _collapse_whitespace(str(r.get("created_at") or "")[:16]),
+        "status": _collapse_whitespace(r.get("status") or "pending"),
+        "project_url": _safe_url_text(r.get("project_url")),
+        "source": _collapse_whitespace(source) if source else None,
+        "notes": notes,
+        "discussions": rendered_discussions,
+        "discussions_total": len(discussions),
+        "discussions_rendered": min(len(discussions), MAX_DISCUSSIONS),
+    }
+    return json.dumps(report, ensure_ascii=False, indent=2)
+
+
 def summarize_report(data: dict, report: str, fmt=None) -> dict:
     """Machine-readable summary of a successfully rendered report.
 
@@ -633,7 +671,7 @@ USAGE = """\
 usage: fetch_report.py <research_id>
        fetch_report.py [<research_id>] --input-json PATH
 
-Render a research report to report.md, report.html, or report.txt
+Render a research report to report.md, report.html, report.txt, or report.json
 (or --output PATH / --stdout).
 
 positional arguments:
@@ -642,21 +680,23 @@ positional arguments:
 options:
   --input-json PATH    render local JSON from PATH instead of fetching
                        (use - to read from stdin); no network access
-  --format FORMAT      output format: md (default), html, or txt
-                       (also accepts --format=md, --format=html, or
-                       --format=txt)
+  --format FORMAT      output format: md (default), html, txt, or json
+                       (also accepts --format=md, --format=html,
+                       --format=txt, or --format=json)
   --stdout             write the rendered output to stdout instead of
-                       creating report.md, report.html, or report.txt
+                       creating report.md, report.html, report.txt, or
+                       report.json
   --output PATH        write the rendered output to PATH instead of
-                       report.md, report.html, or report.txt (parent
-                       directory must already exist; cannot be combined
-                       with --stdout)
+                       report.md, report.html, report.txt, or report.json
+                       (parent directory must already exist; cannot be
+                       combined with --stdout)
   --check              validate and render in memory, print a one-line
                        JSON summary to stdout, and write no file
                        (cannot be combined with --stdout or --output)
   --toc                include a table of contents near the top:
                        GitHub-style links in Markdown, id attributes on
-                       headings in HTML, and plain lines in txt
+                       headings in HTML, and plain lines in txt (not
+                       supported with --format json)
   -h, --help           show this help message and exit
 """
 
@@ -749,8 +789,10 @@ def _parse_args(args):
         raise ValueError("--check cannot be combined with --stdout")
     if check and output is not None:
         raise ValueError("--check cannot be combined with --output")
-    if fmt is not None and fmt not in ("md", "html", "txt"):
-        raise ValueError("--format must be md, html, or txt")
+    if fmt is not None and fmt not in ("md", "html", "txt", "json"):
+        raise ValueError("--format must be md, html, txt, or json")
+    if fmt == "json" and toc:
+        raise ValueError("--toc cannot be combined with --format json")
     return (
         input_json,
         positionals,
@@ -787,6 +829,7 @@ def main(argv=None) -> int:
     default_output = {
         "html": "report.html",
         "txt": "report.txt",
+        "json": "report.json",
     }.get(fmt, "report.md")
     target_output = output or default_output
 
@@ -810,6 +853,8 @@ def main(argv=None) -> int:
             report = render_report_html(data, toc=toc)
         elif fmt == "txt":
             report = render_report_text(data, toc=toc)
+        elif fmt == "json":
+            report = render_report_json(data)
         else:
             report = render_report(data, toc=toc)
         if check:

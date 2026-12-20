@@ -1657,5 +1657,340 @@ class TocTests(unittest.TestCase):
             self.assertIn(f'<a href="#{base}{suffix}">', html)
 
 
+class JsonRenderTests(unittest.TestCase):
+    def test_structure_and_fields(self):
+        data = {
+            "ok": True,
+            "research": {
+                "project_name": "  Alpha\n Beta  ",
+                "user_name": " Bob\tSmith ",
+                "created_at": "2026-01-02T03:04:05Z",
+                "status": "done",
+                "project_url": "https://example.com/a_b?x=1&y=2",
+                "source": " web\n source ",
+                "notes": "goal",
+            },
+            "discussions": [
+                {"persona": "xulan", "phase": "blind", "content": "memo"},
+                {"persona": "chengli", "phase": "collision", "content": ""},
+            ],
+        }
+        out = fetch_report.render_report_json(data)
+        self.assertTrue(out.startswith("{\n"))
+        self.assertNotIn("\n\n", out)
+        parsed = json.loads(out)
+        self.assertEqual(
+            parsed,
+            {
+                "project_name": "Alpha Beta",
+                "user_name": "Bob Smith",
+                "created_at": "2026-01-02T03:04",
+                "status": "done",
+                "project_url": "https://example.com/a_b?x=1&y=2",
+                "source": "web source",
+                "notes": "goal",
+                "discussions": [
+                    {
+                        "persona": "许岚（探索者 EXPLORER）",
+                        "phase": "独立 memo",
+                        "content": "memo",
+                    },
+                    {
+                        "persona": "程砺（哨兵 SENTINEL）",
+                        "phase": "交换后更新",
+                        "content": "",
+                    },
+                ],
+                "discussions_total": 2,
+                "discussions_rendered": 2,
+            },
+        )
+        self.assertEqual(out, json.dumps(parsed, ensure_ascii=False, indent=2))
+        self.assertIn("许岚", out)
+
+    def test_defaults_and_unsafe_url_null(self):
+        for url in [
+            "javascript:alert(1)",
+            "data:text/html,hi",
+            "file:///etc/passwd",
+            "https:///no-host",
+            "//example.com/x",
+            "ftp://example.com/x",
+        ]:
+            with self.subTest(url=url):
+                parsed = json.loads(
+                    fetch_report.render_report_json(
+                        {
+                            "ok": True,
+                            "research": {"project_url": url},
+                        }
+                    )
+                )
+                self.assertIsNone(parsed["project_url"])
+                self.assertEqual(parsed["project_name"], "")
+                self.assertEqual(parsed["user_name"], "匿名")
+                self.assertEqual(parsed["created_at"], "")
+                self.assertEqual(parsed["status"], "pending")
+                self.assertIsNone(parsed["source"])
+                self.assertIsNone(parsed["notes"])
+                self.assertEqual(parsed["discussions"], [])
+                self.assertEqual(parsed["discussions_total"], 0)
+                self.assertEqual(parsed["discussions_rendered"], 0)
+
+    def test_clipping_and_truncation_markers(self):
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                {
+                    "ok": True,
+                    "research": {"project_name": "P", "notes": "b" * 20001},
+                    "discussions": [
+                        {
+                            "persona": "xulan",
+                            "phase": "blind",
+                            "content": "a" * 20001,
+                        }
+                    ],
+                }
+            )
+        )
+        self.assertEqual(parsed["notes"], "b" * 20000 + "…（已截断）")
+        self.assertEqual(
+            parsed["discussions"][0]["content"],
+            "a" * 20000 + "…（已截断）",
+        )
+
+    def test_exact_limit_not_marked_as_truncated(self):
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                {
+                    "ok": True,
+                    "research": {"project_name": "P", "notes": "c" * 20000},
+                    "discussions": [
+                        {
+                            "persona": "xulan",
+                            "phase": "blind",
+                            "content": "d" * 20000,
+                        }
+                    ],
+                }
+            )
+        )
+        self.assertNotIn("已截断", parsed["notes"])
+        self.assertNotIn("已截断", parsed["discussions"][0]["content"])
+
+    def test_discussions_cap_and_counts_ignore_non_dicts(self):
+        discussions = [
+            {"persona": "xulan", "phase": "blind", "content": f"m{i}"}
+            for i in range(55)
+        ]
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                {
+                    "ok": True,
+                    "research": {"project_name": "P"},
+                    "discussions": ["junk", None, 42, *discussions],
+                }
+            )
+        )
+        self.assertEqual(len(parsed["discussions"]), 50)
+        self.assertEqual(parsed["discussions_total"], 55)
+        self.assertEqual(parsed["discussions_rendered"], 50)
+        self.assertEqual(parsed["discussions"][-1]["content"], "m49")
+        self.assertNotIn("m50", fetch_report.render_report_json(
+            {
+                "ok": True,
+                "research": {"project_name": "P"},
+                "discussions": discussions,
+            }
+        ))
+
+    def test_non_dict_discussions_all_ignored(self):
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                {
+                    "ok": True,
+                    "research": {"project_name": "P"},
+                    "discussions": ["nope", 42, None],
+                }
+            )
+        )
+        self.assertEqual(parsed["discussions"], [])
+        self.assertEqual(parsed["discussions_total"], 0)
+        self.assertEqual(parsed["discussions_rendered"], 0)
+
+    def test_unknown_persona_phase_passthrough_collapsed(self):
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                {
+                    "ok": True,
+                    "research": {"project_name": "P"},
+                    "discussions": [
+                        {
+                            "persona": " evil\n# injected\x00 ",
+                            "phase": "x|y\t- fake\x1b",
+                            "content": "hi",
+                        },
+                        {"content": "no labels"},
+                    ],
+                }
+            )
+        )
+        self.assertEqual(
+            parsed["discussions"][0]["persona"], "evil # injected"
+        )
+        self.assertEqual(parsed["discussions"][0]["phase"], "x|y - fake")
+        self.assertEqual(parsed["discussions"][1]["persona"], "?")
+        self.assertEqual(parsed["discussions"][1]["phase"], "?")
+
+    def test_no_markdown_html_escaping_but_control_chars_stripped(self):
+        data = {
+            "ok": True,
+            "research": {
+                "project_name": "**P** <b>\x00\x1b",
+                "user_name": "A & B",
+                "source": "<src>",
+                "notes": "line1\n\tline2\x00\x07",
+            },
+            "discussions": [
+                {
+                    "persona": "xulan",
+                    "phase": "blind",
+                    "content": "a\x00\n\tb\x08\x7f",
+                }
+            ],
+        }
+        out = fetch_report.render_report_json(data)
+        parsed = json.loads(out)
+        self.assertEqual(parsed["project_name"], "**P** <b>")
+        self.assertEqual(parsed["user_name"], "A & B")
+        self.assertEqual(parsed["source"], "<src>")
+        self.assertEqual(parsed["notes"], "line1\n\tline2")
+        self.assertEqual(parsed["discussions"][0]["content"], "a\n\tb")
+        self.assertNotIn("\\*", out)
+        self.assertNotIn("\x00", out)
+        self.assertNotIn("\x1b", out)
+        self.assertNotIn("\x07", out)
+        self.assertNotIn("\x08", out)
+        self.assertNotIn("\x7f", out)
+
+    def test_invalid_payload_errors_match_render_report(self):
+        cases = [
+            [],
+            {"ok": False, "error": "boom"},
+            {"ok": True},
+            {"ok": True, "research": []},
+            {"ok": True, "research": {}, "discussions": {}},
+        ]
+        for data in cases:
+            with self.subTest(data=data):
+                with self.assertRaises(fetch_report.ReportError) as md_ctx:
+                    fetch_report.render_report(data)
+                with self.assertRaises(fetch_report.ReportError) as json_ctx:
+                    fetch_report.render_report_json(data)
+                self.assertEqual(str(json_ctx.exception), str(md_ctx.exception))
+
+
+class JsonCliTests(unittest.TestCase):
+    _run = OfflineInputTests._run
+
+    def _input(self, td, data=None):
+        data = offline_payload() if data is None else data
+        path = Path(td) / "input.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return data, path
+
+    def test_default_json_output_filename_in_temp_cwd(self):
+        with tempfile.TemporaryDirectory() as td:
+            data, path = self._input(td)
+            with mock.patch.dict(os.environ, {}, clear=True):
+                rc, stdout, stderr, fetch = self._run(
+                    ["--input-json", str(path), "--format", "json"], td
+                )
+            self.assertEqual(rc, 0, stderr)
+            self.assertEqual(stderr, "")
+            fetch.assert_not_called()
+            out = Path(td) / "report.json"
+            self.assertTrue(out.exists())
+            self.assertFalse((Path(td) / "report.md").exists())
+            self.assertEqual(
+                out.read_text(encoding="utf-8"),
+                fetch_report.render_report_json(data),
+            )
+            self.assertIn("report.json written", stdout)
+
+    def test_format_equals_json_stdout_and_output(self):
+        with tempfile.TemporaryDirectory() as td:
+            data, path = self._input(td)
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--format=json", "--stdout"], td
+            )
+            self.assertEqual(rc, 0, stderr)
+            self.assertEqual(
+                stdout,
+                fetch_report.render_report_json(data).rstrip("\n") + "\n",
+            )
+            self.assertFalse((Path(td) / "report.json").exists())
+            self.assertFalse((Path(td) / "report.md").exists())
+            expected = fetch_report.render_report_json(data)
+            self.assertEqual(json.loads(stdout), json.loads(expected))
+
+            out = Path(td) / "custom.json"
+            rc, _, stderr, _ = self._run(
+                ["--input-json", str(path), "--format", "json",
+                 "--output", str(out)], td
+            )
+            self.assertEqual(rc, 0, stderr)
+            self.assertEqual(out.read_text(encoding="utf-8"), expected)
+
+    def test_toc_with_format_json_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            _, path = self._input(td)
+            for args in [
+                ["--input-json", str(path), "--format", "json", "--toc"],
+                ["--input-json", str(path), "--toc", "--format=json"],
+            ]:
+                with self.subTest(args=args):
+                    rc, stdout, stderr, _ = self._run(args, td)
+                    self.assertEqual(rc, 1)
+                    self.assertEqual(stdout, "")
+                    lines = stderr.splitlines()
+                    self.assertTrue(lines[0].startswith("error: "))
+                    self.assertIn("usage:", stderr)
+                    self.assertNotIn("Traceback", stderr)
+                    self.assertFalse((Path(td) / "report.json").exists())
+                    self.assertFalse((Path(td) / "report.md").exists())
+
+    def test_check_with_explicit_format_json(self):
+        with tempfile.TemporaryDirectory() as td:
+            data, path = self._input(td)
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--check", "--format", "json"],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            report = fetch_report.render_report_json(data)
+            self.assertEqual(
+                summary,
+                {
+                    "ok": True,
+                    "format": "json",
+                    "lines": report.count("\n") + 1,
+                    "chars": len(report),
+                    "discussions_total": 1,
+                    "discussions_rendered": 1,
+                },
+            )
+            self.assertFalse((Path(td) / "report.json").exists())
+            self.assertFalse((Path(td) / "report.md").exists())
+
+    def test_usage_and_readme_document_json(self):
+        self.assertIn("--format=json", fetch_report.USAGE)
+        self.assertIn("report.json", fetch_report.USAGE)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("--format json", readme)
+        self.assertIn("report.json", readme)
+
+
 if __name__ == "__main__":
     unittest.main()

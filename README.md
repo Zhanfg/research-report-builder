@@ -20,16 +20,17 @@ pipeline 参数 `research_id` 传入 `scripts/fetch_report.py`,从网关 Worker 
 
 ## 离线渲染(本地 JSON)
 
-无需网络,也无需设置 `RESEARCH_API_BASE`;直接把已保存的报告 JSON 渲染为 `report.md`(默认)、独立 HTML5 文档 `report.html` 或纯文本 `report.txt`:
+无需网络,也无需设置 `RESEARCH_API_BASE`;直接把已保存的报告 JSON 渲染为 `report.md`(默认)、独立 HTML5 文档 `report.html`、纯文本 `report.txt` 或结构化 JSON `report.json`:
 
 ```bash
 python3 scripts/fetch_report.py --input-json payload.json
 cat payload.json | python3 scripts/fetch_report.py --input-json -
 python3 scripts/fetch_report.py --input-json payload.json --format html
 python3 scripts/fetch_report.py --input-json payload.json --format=txt --stdout
+python3 scripts/fetch_report.py --input-json payload.json --format json
 ```
 
-`--format` 支持 `md`(默认)、`html` 与 `txt`,也可写作 `--format=md|html|txt`;默认输出文件分别为 `report.md`、`report.html` 与 `report.txt`。`txt` 为纯文本渲染,不含 Markdown/HTML 标记,标题、字段、辩论记录上限与截断规则与 Markdown 一致,不安全链接不会输出。`--toc` 会在报告顶部附近加入目录,列出主要章节与已渲染的辩论记录:Markdown 生成 GitHub 风格 slug 链接,HTML 为标题加上 `id` 属性,txt 为纯文本行(无链接),重复标题自动追加 `-1`/`-2` 后缀;不加 `--toc` 时输出与之前完全一致。`research_id` 仅在网络模式必填,离线模式可省略。`--check` 只校验并在内存中渲染,向 stdout 打印一行 JSON 摘要(`ok`/`lines`/`chars`/`discussions_total`/`discussions_rendered`;显式指定 `--format` 时额外包含 `format`,计数对应所选格式的渲染结果),不写任何文件;与 `--stdout`/`--output` 互斥,适合 CI 预检。`--output PATH` 可改输出路径(父目录须已存在,不自动创建;与 `--stdout` 互斥),默认仍为 `report.md`、`report.html` 或 `report.txt`。离线输入上限为 8 MiB,超限、JSON 非法或结构无效时会以单行错误退出且不会留下不完整的输出文件。
+`--format` 支持 `md`(默认)、`html`、`txt` 与 `json`,也可写作 `--format=md|html|txt|json`;默认输出文件分别为 `report.md`、`report.html`、`report.txt` 与 `report.json`。`txt` 为纯文本渲染,不含 Markdown/HTML 标记,标题、字段、辩论记录上限与截断规则与 Markdown 一致,不安全链接不会输出。`json` 输出单个 `ensure_ascii=False`、2 空格缩进的 JSON 文档,字段为规范化后的结构化值(项目名、提交人、提交时间、状态、安全链接或 null、来源、截断后的目标/讨论内容、讨论数组及总/渲染计数),不含 Markdown/HTML 转义但同样折叠空白、去除控制字符、截断并最多渲染 50 条讨论;`--toc` 不适用于 `json`(组合使用会报错)。`--toc` 会在报告顶部附近加入目录,列出主要章节与已渲染的辩论记录:Markdown 生成 GitHub 风格 slug 链接,HTML 为标题加上 `id` 属性,txt 为纯文本行(无链接),重复标题自动追加 `-1`/`-2` 后缀;不加 `--toc` 时输出与之前完全一致。`research_id` 仅在网络模式必填,离线模式可省略。`--check` 只校验并在内存中渲染,向 stdout 打印一行 JSON 摘要(`ok`/`lines`/`chars`/`discussions_total`/`discussions_rendered`;显式指定 `--format` 时额外包含 `format`,计数对应所选格式的渲染结果),不写任何文件;与 `--stdout`/`--output` 互斥,适合 CI 预检。`--output PATH` 可改输出路径(父目录须已存在,不自动创建;与 `--stdout` 互斥),默认仍为 `report.md`、`report.html`、`report.txt` 或 `report.json`。离线输入上限为 8 MiB,超限、JSON 非法或结构无效时会以单行错误退出且不会留下不完整的输出文件。
 
 ## 部署步骤
 
