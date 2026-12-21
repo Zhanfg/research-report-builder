@@ -3445,5 +3445,185 @@ class ExcludeFilterTests(unittest.TestCase):
         self.assertIn("exclude_phase_filter", readme)
 
 
+class SortDiscussionTests(unittest.TestCase):
+    _run = OfflineInputTests._run
+
+    def _data(self):
+        return {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {"persona": "xulan", "phase": "resolution", "content": "x-r"},
+                {"persona": "chengli", "phase": "blind", "content": "c-b1"},
+                {"persona": 123, "phase": "blind", "content": "num-p"},
+                {"persona": "chengli", "phase": "collision", "content": "c-c"},
+                {"persona": "xulan", "phase": None, "content": "x-none"},
+                {"phase": "blind", "content": "no-p"},
+            ],
+        }
+
+    def _contents(self, parsed):
+        return [d["content"] for d in parsed["discussions"]]
+
+    def test_sort_by_persona_stable_non_string_last(self):
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                self._data(), sort_discussions="persona"
+            )
+        )
+        self.assertEqual(
+            self._contents(parsed),
+            ["c-b1", "c-c", "x-r", "x-none", "num-p", "no-p"],
+        )
+        self.assertEqual(parsed["sort_discussions"], "persona")
+
+    def test_sort_by_phase_stable_non_string_last(self):
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                self._data(), sort_discussions="phase"
+            )
+        )
+        self.assertEqual(
+            self._contents(parsed),
+            ["c-b1", "num-p", "no-p", "c-c", "x-r", "x-none"],
+        )
+
+    def test_original_and_unset_byte_identical(self):
+        data = self._data()
+        for render in (
+            fetch_report.render_report,
+            fetch_report.render_report_text,
+            fetch_report.render_report_html,
+        ):
+            self.assertEqual(
+                render(data, sort_discussions="original"), render(data)
+            )
+        # JSON echoes an explicitly requested sort, even "original".
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data, sort_discussions="original"
+            )
+        )
+        self.assertEqual(parsed["sort_discussions"], "original")
+        parsed = json.loads(fetch_report.render_report_json(data))
+        self.assertNotIn("sort_discussions", parsed)
+
+    def test_sort_after_filter_before_truncation_all_formats(self):
+        data = self._data()
+        # Sorted by persona, truncation keeps chengli entries that were
+        # not first in the original order.
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data, sort_discussions="persona", max_discussions=2
+            )
+        )
+        self.assertEqual(self._contents(parsed), ["c-b1", "c-c"])
+        self.assertEqual(parsed["discussions_total"], 6)
+        self.assertEqual(parsed["discussions_rendered"], 2)
+        for render in (
+            fetch_report.render_report,
+            fetch_report.render_report_text,
+            fetch_report.render_report_html,
+        ):
+            out = render(
+                data, sort_discussions="persona", max_discussions=2
+            )
+            self.assertIn("c-b1", out)
+            self.assertIn("c-c", out)
+            self.assertNotIn("x-r", out)
+        # Filter first, then sort the remaining set.
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data,
+                exclude_persona=["chengli"],
+                sort_discussions="phase",
+            )
+        )
+        self.assertEqual(
+            self._contents(parsed), ["num-p", "no-p", "x-r", "x-none"]
+        )
+
+    def test_cli_sort_check_echo_and_errors(self):
+        data = self._data()
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "input.json"
+            path.write_text(
+                json.dumps(data, ensure_ascii=False), encoding="utf-8"
+            )
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--format=json",
+                    "--sort-discussions=persona",
+                    "--stdout",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            parsed = json.loads(stdout)
+            self.assertEqual(parsed["sort_discussions"], "persona")
+            self.assertEqual(self._contents(parsed)[0], "c-b1")
+
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--sort-discussions",
+                    "phase",
+                    "--check",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            self.assertEqual(summary["sort_discussions"], "phase")
+            self.assertEqual(summary["discussions_total"], 6)
+
+            for bad in (
+                ["--sort-discussions", "bogus"],
+                ["--sort-discussions=Persona"],
+                ["--sort-discussions"],
+                ["--sort-discussions="],
+                [
+                    "--sort-discussions",
+                    "persona",
+                    "--sort-discussions",
+                    "phase",
+                ],
+            ):
+                rc, stdout, stderr, _ = self._run(
+                    ["--input-json", str(path), "--stdout"] + bad, td
+                )
+                self.assertEqual(rc, 1, bad)
+                self.assertIn("error:", stderr)
+                self.assertIn("usage:", stderr)
+
+    def test_function_layer_rejects_invalid_sort(self):
+        data = self._data()
+        for render in (
+            fetch_report.render_report,
+            fetch_report.render_report_text,
+            fetch_report.render_report_html,
+            fetch_report.render_report_json,
+        ):
+            with self.assertRaises(ValueError):
+                render(data, sort_discussions="bogus")
+            with self.assertRaises(ValueError):
+                render(data, sort_discussions=123)
+        with self.assertRaises(ValueError):
+            fetch_report.summarize_report(
+                data, "x", sort_discussions="bogus"
+            )
+
+    def test_usage_and_readme_document_sort(self):
+        self.assertIn("--sort-discussions VALUE", fetch_report.USAGE)
+        self.assertIn("--sort-discussions=VALUE", fetch_report.USAGE)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("--sort-discussions VALUE", readme)
+        self.assertIn("--sort-discussions=VALUE", readme)
+        self.assertIn("sort_discussions", readme)
+
+
 if __name__ == "__main__":
     unittest.main()
