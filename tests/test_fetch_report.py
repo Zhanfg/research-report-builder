@@ -2351,5 +2351,227 @@ class MaxDiscussionsTests(unittest.TestCase):
         self.assertIn("默认 `50`", readme)
 
 
+class MaxBodyCharsTests(unittest.TestCase):
+    _run = OfflineInputTests._run
+
+    def _data(self, notes="n" * 30, content="c" * 30, count=1):
+        return {
+            "ok": True,
+            "research": {"project_name": "P", "notes": notes},
+            "discussions": [
+                {
+                    "persona": "xulan",
+                    "phase": "blind",
+                    "content": content,
+                }
+                for _ in range(count)
+            ],
+        }
+
+    def _input(self, td, data):
+        path = Path(td) / "input.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return path
+
+    def test_default_matches_explicit_20000_all_formats(self):
+        data = self._data(notes="n" * 20001, content="c" * 20001)
+        for fn in (
+            fetch_report.render_report,
+            fetch_report.render_report_text,
+            fetch_report.render_report_html,
+            fetch_report.render_report_json,
+        ):
+            with self.subTest(fn=fn.__name__):
+                self.assertEqual(
+                    fn(data), fn(data, max_body_chars=20000)
+                )
+        self.assertIn("n" * 20000 + "…（已截断）", fetch_report.render_report(data))
+        self.assertIn("c" * 20000 + "…（已截断）", fetch_report.render_report(data))
+
+    def test_small_limit_truncates_md_and_json(self):
+        data = self._data(notes="abcdef", content="uvwxyz")
+        md = fetch_report.render_report(data, max_body_chars=3)
+        self.assertIn("abc…（已截断）", md)
+        self.assertIn("uvw…（已截断）", md)
+        self.assertNotIn("abcdef", md)
+        self.assertNotIn("uvwxyz", md)
+
+        parsed = json.loads(
+            fetch_report.render_report_json(data, max_body_chars=3)
+        )
+        self.assertEqual(parsed["notes"], "abc…（已截断）")
+        self.assertEqual(
+            [d["content"] for d in parsed["discussions"]],
+            ["uvw…（已截断）"],
+        )
+
+    def test_zero_limit_keeps_only_marker_for_nonempty_and_empty_for_empty(self):
+        data = self._data(notes="abc", content="def")
+        md = fetch_report.render_report(data, max_body_chars=0)
+        self.assertIn("…（已截断）", md)
+        self.assertNotIn("abc", md)
+        self.assertNotIn("def", md)
+        self.assertEqual(
+            fetch_report.clip_body_text("abc", 0), "…（已截断）"
+        )
+        self.assertEqual(fetch_report.clip_body_text("", 0), "")
+        empty = self._data(notes="ok", content="")
+        txt = fetch_report.render_report_text(empty, max_body_chars=0)
+        self.assertIn("（无内容）", txt)
+        parsed = json.loads(
+            fetch_report.render_report_json(empty, max_body_chars=0)
+        )
+        self.assertEqual(parsed["discussions"][0]["content"], "")
+
+    def test_equals_form_and_all_formats_via_cli(self):
+        data = self._data(notes="abcdef", content="uvwxyz")
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            expected = {
+                "md": fetch_report.render_report(data, max_body_chars=3),
+                "txt": fetch_report.render_report_text(data, max_body_chars=3),
+                "html": fetch_report.render_report_html(data, max_body_chars=3),
+                "json": fetch_report.render_report_json(data, max_body_chars=3),
+            }
+            for fmt, exp in expected.items():
+                for flag in (
+                    ["--max-body-chars", "3"],
+                    ["--max-body-chars=3"],
+                ):
+                    with self.subTest(fmt=fmt, flag=flag):
+                        rc, stdout, stderr, _ = self._run(
+                            [
+                                "--input-json",
+                                str(path),
+                                "--format",
+                                fmt,
+                                "--stdout",
+                                *flag,
+                            ],
+                            td,
+                        )
+                        self.assertEqual(rc, 0, stderr)
+                        self.assertEqual(stdout, exp.rstrip("\n") + "\n")
+
+    def test_invalid_cli_values_fail_with_error_and_usage(self):
+        data = self._data()
+        cases = [
+            ["--max-body-chars", "-1"],
+            ["--max-body-chars=-1"],
+            ["--max-body-chars", "100001"],
+            ["--max-body-chars=100001"],
+            ["--max-body-chars", "abc"],
+            ["--max-body-chars=abc"],
+            ["--max-body-chars="],
+            ["--max-body-chars", ""],
+            ["--max-body-chars", "1.5"],
+            ["--max-body-chars", "+1"],
+            ["--max-body-chars", " 2"],
+            ["--max-body-chars", "2", "--max-body-chars=3"],
+            ["--max-body-chars=2", "--max-body-chars", "3"],
+            ["--max-body-chars"],
+            ["--max-body-chars", "--toc"],
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            for extra in cases:
+                with self.subTest(extra=extra):
+                    rc, stdout, stderr, _ = self._run(
+                        ["--input-json", str(path), *extra], td
+                    )
+                    self.assertEqual(rc, 1)
+                    self.assertEqual(stdout, "")
+                    lines = stderr.splitlines()
+                    self.assertTrue(lines[0].startswith("error: "))
+                    self.assertIn("usage:", stderr)
+                    self.assertNotIn("Traceback", stderr)
+                    if "-1" in " ".join(extra):
+                        self.assertNotIn("unknown option", stderr)
+                        self.assertIn("between 0 and 100000", stderr)
+                    self.assertFalse((Path(td) / "report.md").exists())
+
+    def test_function_layer_rejects_invalid_limits(self):
+        data = self._data()
+        for fn in (
+            fetch_report.render_report,
+            fetch_report.render_report_text,
+            fetch_report.render_report_html,
+            fetch_report.render_report_json,
+        ):
+            for bad in (-1, 100001, "2", 2.0, True, None):
+                with self.subTest(fn=fn.__name__, bad=bad):
+                    with self.assertRaises(ValueError):
+                        fn(data, max_body_chars=bad)
+        report = fetch_report.render_report(data)
+        for bad in (-1, 100001, "2", 2.0, True, None):
+            with self.subTest(fn="summarize_report", bad=bad):
+                with self.assertRaises(ValueError):
+                    fetch_report.summarize_report(
+                        data, report, max_body_chars=bad
+                    )
+
+    def test_combines_with_max_discussions_toc_output_and_check(self):
+        data = self._data(notes="n" * 10, content="c" * 10, count=5)
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--max-discussions",
+                    "2",
+                    "--max-body-chars=3",
+                    "--toc",
+                    "--check",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            report = fetch_report.render_report(
+                data, toc=True, max_discussions=2, max_body_chars=3
+            )
+            self.assertEqual(summary["discussions_total"], 5)
+            self.assertEqual(summary["discussions_rendered"], 2)
+            self.assertEqual(summary["lines"], report.count("\n") + 1)
+            self.assertEqual(summary["chars"], len(report))
+            self.assertFalse((Path(td) / "report.md").exists())
+
+            out = Path(td) / "custom.md"
+            rc, _, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--max-discussions=2",
+                    "--max-body-chars",
+                    "3",
+                    "--output",
+                    str(out),
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            content = out.read_text(encoding="utf-8")
+            self.assertIn("nnn…（已截断）", content)
+            self.assertIn("ccc…（已截断）", content)
+            self.assertEqual(content.count("### "), 2)
+            self.assertIn("（另有 3 条记录未渲染）", content)
+
+    def test_usage_and_readme_document_max_body_chars(self):
+        self.assertIn("--max-body-chars N", fetch_report.USAGE)
+        self.assertIn("--max-body-chars=N", fetch_report.USAGE)
+        self.assertIn("0-100000", fetch_report.USAGE)
+        self.assertIn("default 20000", fetch_report.USAGE)
+        self.assertIn("notes", fetch_report.USAGE)
+        self.assertIn("discussion", fetch_report.USAGE)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("--max-body-chars", readme)
+        self.assertIn("--max-body-chars=N", readme)
+        self.assertIn("0..100000", readme)
+        self.assertIn("默认 `20000`", readme)
+        self.assertIn("notes", readme)
+        self.assertIn("discussion content", readme)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -37,6 +37,8 @@ MAX_DISCUSSIONS = 50
 MAX_DISCUSSIONS_LIMIT = 200
 MAX_DISCUSSION_CHARS = 20000
 MAX_NOTES_CHARS = 20000
+MAX_BODY_CHARS = 20000
+MAX_BODY_CHARS_LIMIT = 100000
 TRUNCATION_MARKER = "…（已截断）"
 
 _WHITESPACE_CONTROL_RE = re.compile(r"[\s\x00-\x1f\x7f-\x9f]+")
@@ -306,25 +308,40 @@ def validate_max_discussions(value) -> int:
     return value
 
 
+def validate_max_body_chars(value) -> int:
+    """Validate a body character limit of 0..100000 inclusive."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(
+            "max_body_chars must be an integer between 0 and 100000"
+        )
+    if value < 0 or value > MAX_BODY_CHARS_LIMIT:
+        raise ValueError("max_body_chars must be between 0 and 100000")
+    return value
+
+
 def render_report(
-    data: dict, toc: bool = False, max_discussions: int = MAX_DISCUSSIONS
+    data: dict,
+    toc: bool = False,
+    max_discussions: int = MAX_DISCUSSIONS,
+    max_body_chars: int = MAX_BODY_CHARS,
 ) -> str:
     """Validate an API payload and render it as report.md text."""
     max_discussions = validate_max_discussions(max_discussions)
+    max_body_chars = validate_max_body_chars(max_body_chars)
     r, discussions = _validate_report_data(data)
     title_md = f"研究项目：{one_line(r.get('project_name'))}"
     title_plain = f"研究项目：{_collapse_whitespace(r.get('project_name'))}"
 
     notes_present = bool(r.get("notes"))
     notes = (
-        clip_body_text(r["notes"], MAX_NOTES_CHARS) if notes_present else None
+        clip_body_text(r["notes"], max_body_chars) if notes_present else None
     )
 
     rendered_discussions = []
     if discussions:
         for d in discussions[:max_discussions]:
             p_md, p_plain, ph_md, ph_plain = _discussion_heading_parts(d)
-            content = clip_body_text(d.get("content", ""), MAX_DISCUSSION_CHARS)
+            content = clip_body_text(d.get("content", ""), max_body_chars)
             rendered_discussions.append(
                 (f"{p_md} · {ph_md}", f"{p_plain} · {ph_plain}", content)
             )
@@ -383,23 +400,27 @@ def _render_text_line(text: str) -> str:
 
 
 def render_report_text(
-    data: dict, toc: bool = False, max_discussions: int = MAX_DISCUSSIONS
+    data: dict,
+    toc: bool = False,
+    max_discussions: int = MAX_DISCUSSIONS,
+    max_body_chars: int = MAX_BODY_CHARS,
 ) -> str:
     """Validate an API payload and render it as plain text."""
     max_discussions = validate_max_discussions(max_discussions)
+    max_body_chars = validate_max_body_chars(max_body_chars)
     r, discussions = _validate_report_data(data)
     title_plain = f"研究项目：{_render_text_line(r.get('project_name'))}"
 
     notes_present = bool(r.get("notes"))
     notes = (
-        clip_body_text(r["notes"], MAX_NOTES_CHARS) if notes_present else None
+        clip_body_text(r["notes"], max_body_chars) if notes_present else None
     )
 
     rendered_discussions = []
     if discussions:
         for d in discussions[:max_discussions]:
             _, p_plain, _, ph_plain = _discussion_heading_parts(d)
-            content = clip_body_text(d.get("content", ""), MAX_DISCUSSION_CHARS)
+            content = clip_body_text(d.get("content", ""), max_body_chars)
             rendered_discussions.append(
                 (f"{p_plain} · {ph_plain}", content)
             )
@@ -470,10 +491,14 @@ def _render_html_paragraphs(text: str) -> str:
 
 
 def render_report_html(
-    data: dict, toc: bool = False, max_discussions: int = MAX_DISCUSSIONS
+    data: dict,
+    toc: bool = False,
+    max_discussions: int = MAX_DISCUSSIONS,
+    max_body_chars: int = MAX_BODY_CHARS,
 ) -> str:
     """Validate an API payload and render it as a standalone HTML5 document."""
     max_discussions = validate_max_discussions(max_discussions)
+    max_body_chars = validate_max_body_chars(max_body_chars)
     r, discussions = _validate_report_data(data)
     project = _html_line(r.get("project_name"))
     title = f"研究项目：{project}"
@@ -481,14 +506,14 @@ def render_report_html(
 
     notes_present = bool(r.get("notes"))
     notes = (
-        clip_body_text(r["notes"], MAX_NOTES_CHARS) if notes_present else None
+        clip_body_text(r["notes"], max_body_chars) if notes_present else None
     )
 
     rendered_discussions = []
     if discussions:
         for d in discussions[:max_discussions]:
             _, p_plain, _, ph_plain = _discussion_heading_parts(d)
-            content = clip_body_text(d.get("content", ""), MAX_DISCUSSION_CHARS)
+            content = clip_body_text(d.get("content", ""), max_body_chars)
             html_heading = f"{_esc_html(p_plain)} · {_esc_html(ph_plain)}"
             plain_heading = f"{p_plain} · {ph_plain}"
             rendered_discussions.append(
@@ -591,15 +616,18 @@ def render_report_html(
 
 
 def render_report_json(
-    data: dict, max_discussions: int = MAX_DISCUSSIONS
+    data: dict,
+    max_discussions: int = MAX_DISCUSSIONS,
+    max_body_chars: int = MAX_BODY_CHARS,
 ) -> str:
     """Validate an API payload and render it as a JSON document."""
     max_discussions = validate_max_discussions(max_discussions)
+    max_body_chars = validate_max_body_chars(max_body_chars)
     r, discussions = _validate_report_data(data)
 
     notes_present = bool(r.get("notes"))
     notes = (
-        clip_body_text(r["notes"], MAX_NOTES_CHARS) if notes_present else None
+        clip_body_text(r["notes"], max_body_chars) if notes_present else None
     )
 
     rendered_discussions = []
@@ -610,7 +638,7 @@ def render_report_json(
                 "persona": p_plain,
                 "phase": ph_plain,
                 "content": clip_body_text(
-                    d.get("content", ""), MAX_DISCUSSION_CHARS
+                    d.get("content", ""), max_body_chars
                 ),
             }
         )
@@ -636,6 +664,7 @@ def summarize_report(
     report: str,
     fmt=None,
     max_discussions: int = MAX_DISCUSSIONS,
+    max_body_chars: int = MAX_BODY_CHARS,
 ) -> dict:
     """Machine-readable summary of a successfully rendered report.
 
@@ -643,6 +672,7 @@ def summarize_report(
     ignored and at most max_discussions entries are rendered.
     """
     max_discussions = validate_max_discussions(max_discussions)
+    validate_max_body_chars(max_body_chars)
     discussions = data.get("discussions", []) if isinstance(data, dict) else []
     total = sum(1 for d in discussions if isinstance(d, dict)) \
         if isinstance(discussions, list) else 0
@@ -715,6 +745,10 @@ options:
                        (0-200, default 50; 0 renders no discussions but
                        keeps the total and remaining-count semantics;
                        also accepts --max-discussions=N)
+  --max-body-chars N   maximum characters per notes/discussion body
+                       (0-100000, default 20000; 0 keeps only the
+                       truncation marker for non-empty text; also
+                       accepts --max-body-chars=N)
   --stdout             write the rendered output to stdout instead of
                        creating report.md, report.html, report.txt, or
                        report.json
@@ -743,6 +777,7 @@ def _parse_args(args):
     fmt = None
     toc = False
     max_discussions = None
+    max_body_chars = None
     i = 0
     while i < len(args):
         arg = args[i]
@@ -814,6 +849,40 @@ def _parse_args(args):
                     "--max-discussions must be an integer between 0 and 200"
                 ) from exc
             i += 1
+        elif arg == "--max-body-chars":
+            if i + 1 >= len(args) or not args[i + 1] or args[i + 1].startswith("--"):
+                raise ValueError("--max-body-chars requires a value")
+            if max_body_chars is not None:
+                raise ValueError("--max-body-chars specified more than once")
+            raw = args[i + 1]
+            if not re.fullmatch(r"-?[0-9]+", raw):
+                raise ValueError(
+                    "--max-body-chars must be an integer between 0 and 100000"
+                )
+            try:
+                max_body_chars = validate_max_body_chars(int(raw))
+            except ValueError as exc:
+                raise ValueError(
+                    "--max-body-chars must be an integer between 0 and 100000"
+                ) from exc
+            i += 2
+        elif arg.startswith("--max-body-chars="):
+            if max_body_chars is not None:
+                raise ValueError("--max-body-chars specified more than once")
+            raw = arg.split("=", 1)[1]
+            if not raw:
+                raise ValueError("--max-body-chars requires a value")
+            if not re.fullmatch(r"-?[0-9]+", raw):
+                raise ValueError(
+                    "--max-body-chars must be an integer between 0 and 100000"
+                )
+            try:
+                max_body_chars = validate_max_body_chars(int(raw))
+            except ValueError as exc:
+                raise ValueError(
+                    "--max-body-chars must be an integer between 0 and 100000"
+                ) from exc
+            i += 1
         elif arg == "--output":
             if i + 1 >= len(args) or not args[i + 1] or args[i + 1].startswith("--"):
                 raise ValueError("--output requires a path")
@@ -870,6 +939,7 @@ def _parse_args(args):
         fmt,
         toc,
         max_discussions,
+        max_body_chars,
     )
 
 
@@ -886,6 +956,7 @@ def main(argv=None) -> int:
             requested_format,
             toc,
             requested_max_discussions,
+            requested_max_body_chars,
         ) = _parse_args(args)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -899,6 +970,11 @@ def main(argv=None) -> int:
         MAX_DISCUSSIONS
         if requested_max_discussions is None
         else requested_max_discussions
+    )
+    max_body_chars = (
+        MAX_BODY_CHARS
+        if requested_max_body_chars is None
+        else requested_max_body_chars
     )
     default_output = {
         "html": "report.html",
@@ -925,17 +1001,30 @@ def main(argv=None) -> int:
             data = fetch_json(f"{base}/news/api/research/{research_id}")
         if fmt == "html":
             report = render_report_html(
-                data, toc=toc, max_discussions=max_discussions
+                data,
+                toc=toc,
+                max_discussions=max_discussions,
+                max_body_chars=max_body_chars,
             )
         elif fmt == "txt":
             report = render_report_text(
-                data, toc=toc, max_discussions=max_discussions
+                data,
+                toc=toc,
+                max_discussions=max_discussions,
+                max_body_chars=max_body_chars,
             )
         elif fmt == "json":
-            report = render_report_json(data, max_discussions=max_discussions)
+            report = render_report_json(
+                data,
+                max_discussions=max_discussions,
+                max_body_chars=max_body_chars,
+            )
         else:
             report = render_report(
-                data, toc=toc, max_discussions=max_discussions
+                data,
+                toc=toc,
+                max_discussions=max_discussions,
+                max_body_chars=max_body_chars,
             )
         if check:
             summary = summarize_report(
@@ -943,6 +1032,7 @@ def main(argv=None) -> int:
                 report,
                 fmt if requested_format is not None else None,
                 max_discussions=max_discussions,
+                max_body_chars=max_body_chars,
             )
             print(json.dumps(summary, sort_keys=True))
         elif to_stdout:
