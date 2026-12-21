@@ -334,16 +334,35 @@ def validate_filter_values(value, name: str):
     return values
 
 
-def _filter_discussions(discussions, persona=None, phase=None):
+def _filter_discussions(
+    discussions,
+    persona=None,
+    phase=None,
+    exclude_persona=None,
+    exclude_phase=None,
+):
     """Return discussions matching exact raw persona/phase values.
 
-    Multiple values in one dimension are OR-ed; dimensions are AND-ed.
-    Non-string raw values never match a filter.
+    Include values in one dimension are OR-ed and dimensions are AND-ed;
+    excludes are applied after includes, with multiple values in one
+    dimension OR-ed and dimensions AND-ed. Non-string raw values never
+    match an include filter and are never excluded by an exclude filter.
     """
-    if persona is None and phase is None:
+    if (
+        persona is None
+        and phase is None
+        and exclude_persona is None
+        and exclude_phase is None
+    ):
         return discussions
     persona_values = set(persona) if persona is not None else None
     phase_values = set(phase) if phase is not None else None
+    exclude_persona_values = (
+        set(exclude_persona) if exclude_persona is not None else None
+    )
+    exclude_phase_values = (
+        set(exclude_phase) if exclude_phase is not None else None
+    )
     filtered = []
     for d in discussions:
         if persona_values is not None:
@@ -360,6 +379,20 @@ def _filter_discussions(discussions, persona=None, phase=None):
                 or raw_phase not in phase_values
             ):
                 continue
+        if exclude_persona_values is not None:
+            raw_persona = d.get("persona")
+            if (
+                isinstance(raw_persona, str)
+                and raw_persona in exclude_persona_values
+            ):
+                continue
+        if exclude_phase_values is not None:
+            raw_phase = d.get("phase")
+            if (
+                isinstance(raw_phase, str)
+                and raw_phase in exclude_phase_values
+            ):
+                continue
         filtered.append(d)
     return filtered
 
@@ -371,14 +404,26 @@ def render_report(
     max_body_chars: int = MAX_BODY_CHARS,
     persona=None,
     phase=None,
+    exclude_persona=None,
+    exclude_phase=None,
 ) -> str:
     """Validate an API payload and render it as report.md text."""
     max_discussions = validate_max_discussions(max_discussions)
     max_body_chars = validate_max_body_chars(max_body_chars)
     persona = validate_filter_values(persona, "persona")
     phase = validate_filter_values(phase, "phase")
+    exclude_persona = validate_filter_values(
+        exclude_persona, "exclude_persona"
+    )
+    exclude_phase = validate_filter_values(exclude_phase, "exclude_phase")
     r, discussions = _validate_report_data(data)
-    discussions = _filter_discussions(discussions, persona, phase)
+    discussions = _filter_discussions(
+        discussions,
+        persona,
+        phase,
+        exclude_persona,
+        exclude_phase,
+    )
     title_md = f"研究项目：{one_line(r.get('project_name'))}"
     title_plain = f"研究项目：{_collapse_whitespace(r.get('project_name'))}"
 
@@ -456,14 +501,26 @@ def render_report_text(
     max_body_chars: int = MAX_BODY_CHARS,
     persona=None,
     phase=None,
+    exclude_persona=None,
+    exclude_phase=None,
 ) -> str:
     """Validate an API payload and render it as plain text."""
     max_discussions = validate_max_discussions(max_discussions)
     max_body_chars = validate_max_body_chars(max_body_chars)
     persona = validate_filter_values(persona, "persona")
     phase = validate_filter_values(phase, "phase")
+    exclude_persona = validate_filter_values(
+        exclude_persona, "exclude_persona"
+    )
+    exclude_phase = validate_filter_values(exclude_phase, "exclude_phase")
     r, discussions = _validate_report_data(data)
-    discussions = _filter_discussions(discussions, persona, phase)
+    discussions = _filter_discussions(
+        discussions,
+        persona,
+        phase,
+        exclude_persona,
+        exclude_phase,
+    )
     title_plain = f"研究项目：{_render_text_line(r.get('project_name'))}"
 
     notes_present = bool(r.get("notes"))
@@ -552,14 +609,26 @@ def render_report_html(
     max_body_chars: int = MAX_BODY_CHARS,
     persona=None,
     phase=None,
+    exclude_persona=None,
+    exclude_phase=None,
 ) -> str:
     """Validate an API payload and render it as a standalone HTML5 document."""
     max_discussions = validate_max_discussions(max_discussions)
     max_body_chars = validate_max_body_chars(max_body_chars)
     persona = validate_filter_values(persona, "persona")
     phase = validate_filter_values(phase, "phase")
+    exclude_persona = validate_filter_values(
+        exclude_persona, "exclude_persona"
+    )
+    exclude_phase = validate_filter_values(exclude_phase, "exclude_phase")
     r, discussions = _validate_report_data(data)
-    discussions = _filter_discussions(discussions, persona, phase)
+    discussions = _filter_discussions(
+        discussions,
+        persona,
+        phase,
+        exclude_persona,
+        exclude_phase,
+    )
     project = _html_line(r.get("project_name"))
     title = f"研究项目：{project}"
     title_plain = f"研究项目：{_collapse_whitespace(r.get('project_name'))}"
@@ -681,14 +750,26 @@ def render_report_json(
     max_body_chars: int = MAX_BODY_CHARS,
     persona=None,
     phase=None,
+    exclude_persona=None,
+    exclude_phase=None,
 ) -> str:
     """Validate an API payload and render it as a JSON document."""
     max_discussions = validate_max_discussions(max_discussions)
     max_body_chars = validate_max_body_chars(max_body_chars)
     persona = validate_filter_values(persona, "persona")
     phase = validate_filter_values(phase, "phase")
+    exclude_persona = validate_filter_values(
+        exclude_persona, "exclude_persona"
+    )
+    exclude_phase = validate_filter_values(exclude_phase, "exclude_phase")
     r, discussions = _validate_report_data(data)
-    discussions = _filter_discussions(discussions, persona, phase)
+    discussions = _filter_discussions(
+        discussions,
+        persona,
+        phase,
+        exclude_persona,
+        exclude_phase,
+    )
 
     notes_present = bool(r.get("notes"))
     notes = (
@@ -725,6 +806,10 @@ def render_report_json(
         report["persona_filter"] = persona
     if phase is not None:
         report["phase_filter"] = phase
+    if exclude_persona is not None:
+        report["exclude_persona_filter"] = exclude_persona
+    if exclude_phase is not None:
+        report["exclude_phase_filter"] = exclude_phase
     return json.dumps(report, ensure_ascii=False, indent=2)
 
 
@@ -736,6 +821,8 @@ def summarize_report(
     max_body_chars: int = MAX_BODY_CHARS,
     persona=None,
     phase=None,
+    exclude_persona=None,
+    exclude_phase=None,
 ) -> dict:
     """Machine-readable summary of a successfully rendered report.
 
@@ -747,13 +834,23 @@ def summarize_report(
     validate_max_body_chars(max_body_chars)
     persona = validate_filter_values(persona, "persona")
     phase = validate_filter_values(phase, "phase")
+    exclude_persona = validate_filter_values(
+        exclude_persona, "exclude_persona"
+    )
+    exclude_phase = validate_filter_values(exclude_phase, "exclude_phase")
     discussions = data.get("discussions", []) if isinstance(data, dict) else []
     dict_discussions = (
         [d for d in discussions if isinstance(d, dict)]
         if isinstance(discussions, list)
         else []
     )
-    filtered = _filter_discussions(dict_discussions, persona, phase)
+    filtered = _filter_discussions(
+        dict_discussions,
+        persona,
+        phase,
+        exclude_persona,
+        exclude_phase,
+    )
     total = len(filtered)
     summary = {
         "ok": True,
@@ -768,6 +865,10 @@ def summarize_report(
         summary["persona_filter"] = persona
     if phase is not None:
         summary["phase_filter"] = phase
+    if exclude_persona is not None:
+        summary["exclude_persona_filter"] = exclude_persona
+    if exclude_phase is not None:
+        summary["exclude_phase_filter"] = exclude_phase
     return summary
 
 
@@ -841,6 +942,20 @@ options:
                        case-sensitive; unknown values are allowed; also
                        accepts --phase=VALUE); combines with --persona
                        using AND and is applied before --max-discussions
+  --exclude-persona VALUE
+                       exclude discussions whose raw persona exactly equals
+                       VALUE (repeatable; multiple values are OR-ed;
+                       case-sensitive; unknown values are allowed; non-string
+                       values are not excluded; also accepts
+                       --exclude-persona=VALUE); applied after include
+                       filters and before --max-discussions
+  --exclude-phase VALUE
+                       exclude discussions whose raw phase exactly equals
+                       VALUE (repeatable; multiple values are OR-ed;
+                       case-sensitive; unknown values are allowed; non-string
+                       values are not excluded; also accepts
+                       --exclude-phase=VALUE); applied after include
+                       filters and before --max-discussions
   --stdout             write the rendered output to stdout instead of
                        creating report.md, report.html, report.txt, or
                        report.json
@@ -872,6 +987,8 @@ def _parse_args(args):
     max_body_chars = None
     persona_filter = []
     phase_filter = []
+    exclude_persona_filter = []
+    exclude_phase_filter = []
     i = 0
     while i < len(args):
         arg = args[i]
@@ -1007,6 +1124,36 @@ def _parse_args(args):
                 raise ValueError("--phase requires a value")
             phase_filter.append(value)
             i += 1
+        elif arg == "--exclude-persona":
+            if (
+                i + 1 >= len(args)
+                or not args[i + 1]
+                or args[i + 1].startswith("--")
+            ):
+                raise ValueError("--exclude-persona requires a value")
+            exclude_persona_filter.append(args[i + 1])
+            i += 2
+        elif arg.startswith("--exclude-persona="):
+            value = arg.split("=", 1)[1]
+            if not value:
+                raise ValueError("--exclude-persona requires a value")
+            exclude_persona_filter.append(value)
+            i += 1
+        elif arg == "--exclude-phase":
+            if (
+                i + 1 >= len(args)
+                or not args[i + 1]
+                or args[i + 1].startswith("--")
+            ):
+                raise ValueError("--exclude-phase requires a value")
+            exclude_phase_filter.append(args[i + 1])
+            i += 2
+        elif arg.startswith("--exclude-phase="):
+            value = arg.split("=", 1)[1]
+            if not value:
+                raise ValueError("--exclude-phase requires a value")
+            exclude_phase_filter.append(value)
+            i += 1
         elif arg == "--output":
             if i + 1 >= len(args) or not args[i + 1] or args[i + 1].startswith("--"):
                 raise ValueError("--output requires a path")
@@ -1066,6 +1213,8 @@ def _parse_args(args):
         max_body_chars,
         persona_filter or None,
         phase_filter or None,
+        exclude_persona_filter or None,
+        exclude_phase_filter or None,
     )
 
 
@@ -1085,6 +1234,8 @@ def main(argv=None) -> int:
             requested_max_body_chars,
             requested_persona,
             requested_phase,
+            requested_exclude_persona,
+            requested_exclude_phase,
         ) = _parse_args(args)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -1135,6 +1286,8 @@ def main(argv=None) -> int:
                 max_body_chars=max_body_chars,
                 persona=requested_persona,
                 phase=requested_phase,
+                exclude_persona=requested_exclude_persona,
+                exclude_phase=requested_exclude_phase,
             )
         elif fmt == "txt":
             report = render_report_text(
@@ -1144,6 +1297,8 @@ def main(argv=None) -> int:
                 max_body_chars=max_body_chars,
                 persona=requested_persona,
                 phase=requested_phase,
+                exclude_persona=requested_exclude_persona,
+                exclude_phase=requested_exclude_phase,
             )
         elif fmt == "json":
             report = render_report_json(
@@ -1152,6 +1307,8 @@ def main(argv=None) -> int:
                 max_body_chars=max_body_chars,
                 persona=requested_persona,
                 phase=requested_phase,
+                exclude_persona=requested_exclude_persona,
+                exclude_phase=requested_exclude_phase,
             )
         else:
             report = render_report(
@@ -1161,6 +1318,8 @@ def main(argv=None) -> int:
                 max_body_chars=max_body_chars,
                 persona=requested_persona,
                 phase=requested_phase,
+                exclude_persona=requested_exclude_persona,
+                exclude_phase=requested_exclude_phase,
             )
         if check:
             summary = summarize_report(
@@ -1171,6 +1330,8 @@ def main(argv=None) -> int:
                 max_body_chars=max_body_chars,
                 persona=requested_persona,
                 phase=requested_phase,
+                exclude_persona=requested_exclude_persona,
+                exclude_phase=requested_exclude_phase,
             )
             print(json.dumps(summary, sort_keys=True))
         elif to_stdout:
