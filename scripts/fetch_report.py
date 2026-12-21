@@ -319,16 +319,66 @@ def validate_max_body_chars(value) -> int:
     return value
 
 
+def validate_filter_values(value, name: str):
+    """Validate an optional exact-match filter list of non-empty strings."""
+    if value is None:
+        return None
+    if isinstance(value, str) or not isinstance(value, (list, tuple)):
+        raise ValueError(f"{name} must be a non-empty list of non-empty strings")
+    values = list(value)
+    if not values:
+        raise ValueError(f"{name} must be a non-empty list of non-empty strings")
+    for item in values:
+        if not isinstance(item, str) or not item:
+            raise ValueError(f"{name} values must be non-empty strings")
+    return values
+
+
+def _filter_discussions(discussions, persona=None, phase=None):
+    """Return discussions matching exact raw persona/phase values.
+
+    Multiple values in one dimension are OR-ed; dimensions are AND-ed.
+    Non-string raw values never match a filter.
+    """
+    if persona is None and phase is None:
+        return discussions
+    persona_values = set(persona) if persona is not None else None
+    phase_values = set(phase) if phase is not None else None
+    filtered = []
+    for d in discussions:
+        if persona_values is not None:
+            raw_persona = d.get("persona")
+            if (
+                not isinstance(raw_persona, str)
+                or raw_persona not in persona_values
+            ):
+                continue
+        if phase_values is not None:
+            raw_phase = d.get("phase")
+            if (
+                not isinstance(raw_phase, str)
+                or raw_phase not in phase_values
+            ):
+                continue
+        filtered.append(d)
+    return filtered
+
+
 def render_report(
     data: dict,
     toc: bool = False,
     max_discussions: int = MAX_DISCUSSIONS,
     max_body_chars: int = MAX_BODY_CHARS,
+    persona=None,
+    phase=None,
 ) -> str:
     """Validate an API payload and render it as report.md text."""
     max_discussions = validate_max_discussions(max_discussions)
     max_body_chars = validate_max_body_chars(max_body_chars)
+    persona = validate_filter_values(persona, "persona")
+    phase = validate_filter_values(phase, "phase")
     r, discussions = _validate_report_data(data)
+    discussions = _filter_discussions(discussions, persona, phase)
     title_md = f"研究项目：{one_line(r.get('project_name'))}"
     title_plain = f"研究项目：{_collapse_whitespace(r.get('project_name'))}"
 
@@ -404,11 +454,16 @@ def render_report_text(
     toc: bool = False,
     max_discussions: int = MAX_DISCUSSIONS,
     max_body_chars: int = MAX_BODY_CHARS,
+    persona=None,
+    phase=None,
 ) -> str:
     """Validate an API payload and render it as plain text."""
     max_discussions = validate_max_discussions(max_discussions)
     max_body_chars = validate_max_body_chars(max_body_chars)
+    persona = validate_filter_values(persona, "persona")
+    phase = validate_filter_values(phase, "phase")
     r, discussions = _validate_report_data(data)
+    discussions = _filter_discussions(discussions, persona, phase)
     title_plain = f"研究项目：{_render_text_line(r.get('project_name'))}"
 
     notes_present = bool(r.get("notes"))
@@ -495,11 +550,16 @@ def render_report_html(
     toc: bool = False,
     max_discussions: int = MAX_DISCUSSIONS,
     max_body_chars: int = MAX_BODY_CHARS,
+    persona=None,
+    phase=None,
 ) -> str:
     """Validate an API payload and render it as a standalone HTML5 document."""
     max_discussions = validate_max_discussions(max_discussions)
     max_body_chars = validate_max_body_chars(max_body_chars)
+    persona = validate_filter_values(persona, "persona")
+    phase = validate_filter_values(phase, "phase")
     r, discussions = _validate_report_data(data)
+    discussions = _filter_discussions(discussions, persona, phase)
     project = _html_line(r.get("project_name"))
     title = f"研究项目：{project}"
     title_plain = f"研究项目：{_collapse_whitespace(r.get('project_name'))}"
@@ -619,11 +679,16 @@ def render_report_json(
     data: dict,
     max_discussions: int = MAX_DISCUSSIONS,
     max_body_chars: int = MAX_BODY_CHARS,
+    persona=None,
+    phase=None,
 ) -> str:
     """Validate an API payload and render it as a JSON document."""
     max_discussions = validate_max_discussions(max_discussions)
     max_body_chars = validate_max_body_chars(max_body_chars)
+    persona = validate_filter_values(persona, "persona")
+    phase = validate_filter_values(phase, "phase")
     r, discussions = _validate_report_data(data)
+    discussions = _filter_discussions(discussions, persona, phase)
 
     notes_present = bool(r.get("notes"))
     notes = (
@@ -656,6 +721,10 @@ def render_report_json(
         "discussions_total": len(discussions),
         "discussions_rendered": min(len(discussions), max_discussions),
     }
+    if persona is not None:
+        report["persona_filter"] = persona
+    if phase is not None:
+        report["phase_filter"] = phase
     return json.dumps(report, ensure_ascii=False, indent=2)
 
 
@@ -665,17 +734,27 @@ def summarize_report(
     fmt=None,
     max_discussions: int = MAX_DISCUSSIONS,
     max_body_chars: int = MAX_BODY_CHARS,
+    persona=None,
+    phase=None,
 ) -> dict:
     """Machine-readable summary of a successfully rendered report.
 
     Counts mirror render_report: non-object discussion entries are
-    ignored and at most max_discussions entries are rendered.
+    ignored, persona/phase filters are applied, and at most
+    max_discussions entries are rendered.
     """
     max_discussions = validate_max_discussions(max_discussions)
     validate_max_body_chars(max_body_chars)
+    persona = validate_filter_values(persona, "persona")
+    phase = validate_filter_values(phase, "phase")
     discussions = data.get("discussions", []) if isinstance(data, dict) else []
-    total = sum(1 for d in discussions if isinstance(d, dict)) \
-        if isinstance(discussions, list) else 0
+    dict_discussions = (
+        [d for d in discussions if isinstance(d, dict)]
+        if isinstance(discussions, list)
+        else []
+    )
+    filtered = _filter_discussions(dict_discussions, persona, phase)
+    total = len(filtered)
     summary = {
         "ok": True,
         "lines": report.count("\n") + 1 if report else 0,
@@ -685,6 +764,10 @@ def summarize_report(
     }
     if fmt is not None:
         summary["format"] = fmt
+    if persona is not None:
+        summary["persona_filter"] = persona
+    if phase is not None:
+        summary["phase_filter"] = phase
     return summary
 
 
@@ -749,6 +832,15 @@ options:
                        (0-100000, default 20000; 0 keeps only the
                        truncation marker for non-empty text; also
                        accepts --max-body-chars=N)
+  --persona VALUE      only render discussions whose raw persona exactly
+                       equals VALUE (repeatable; multiple values are OR-ed;
+                       case-sensitive; unknown values are allowed; also
+                       accepts --persona=VALUE)
+  --phase VALUE        only render discussions whose raw phase exactly
+                       equals VALUE (repeatable; multiple values are OR-ed;
+                       case-sensitive; unknown values are allowed; also
+                       accepts --phase=VALUE); combines with --persona
+                       using AND and is applied before --max-discussions
   --stdout             write the rendered output to stdout instead of
                        creating report.md, report.html, report.txt, or
                        report.json
@@ -778,6 +870,8 @@ def _parse_args(args):
     toc = False
     max_discussions = None
     max_body_chars = None
+    persona_filter = []
+    phase_filter = []
     i = 0
     while i < len(args):
         arg = args[i]
@@ -883,6 +977,36 @@ def _parse_args(args):
                     "--max-body-chars must be an integer between 0 and 100000"
                 ) from exc
             i += 1
+        elif arg == "--persona":
+            if (
+                i + 1 >= len(args)
+                or not args[i + 1]
+                or args[i + 1].startswith("--")
+            ):
+                raise ValueError("--persona requires a value")
+            persona_filter.append(args[i + 1])
+            i += 2
+        elif arg.startswith("--persona="):
+            value = arg.split("=", 1)[1]
+            if not value:
+                raise ValueError("--persona requires a value")
+            persona_filter.append(value)
+            i += 1
+        elif arg == "--phase":
+            if (
+                i + 1 >= len(args)
+                or not args[i + 1]
+                or args[i + 1].startswith("--")
+            ):
+                raise ValueError("--phase requires a value")
+            phase_filter.append(args[i + 1])
+            i += 2
+        elif arg.startswith("--phase="):
+            value = arg.split("=", 1)[1]
+            if not value:
+                raise ValueError("--phase requires a value")
+            phase_filter.append(value)
+            i += 1
         elif arg == "--output":
             if i + 1 >= len(args) or not args[i + 1] or args[i + 1].startswith("--"):
                 raise ValueError("--output requires a path")
@@ -940,6 +1064,8 @@ def _parse_args(args):
         toc,
         max_discussions,
         max_body_chars,
+        persona_filter or None,
+        phase_filter or None,
     )
 
 
@@ -957,6 +1083,8 @@ def main(argv=None) -> int:
             toc,
             requested_max_discussions,
             requested_max_body_chars,
+            requested_persona,
+            requested_phase,
         ) = _parse_args(args)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -1005,6 +1133,8 @@ def main(argv=None) -> int:
                 toc=toc,
                 max_discussions=max_discussions,
                 max_body_chars=max_body_chars,
+                persona=requested_persona,
+                phase=requested_phase,
             )
         elif fmt == "txt":
             report = render_report_text(
@@ -1012,12 +1142,16 @@ def main(argv=None) -> int:
                 toc=toc,
                 max_discussions=max_discussions,
                 max_body_chars=max_body_chars,
+                persona=requested_persona,
+                phase=requested_phase,
             )
         elif fmt == "json":
             report = render_report_json(
                 data,
                 max_discussions=max_discussions,
                 max_body_chars=max_body_chars,
+                persona=requested_persona,
+                phase=requested_phase,
             )
         else:
             report = render_report(
@@ -1025,6 +1159,8 @@ def main(argv=None) -> int:
                 toc=toc,
                 max_discussions=max_discussions,
                 max_body_chars=max_body_chars,
+                persona=requested_persona,
+                phase=requested_phase,
             )
         if check:
             summary = summarize_report(
@@ -1033,6 +1169,8 @@ def main(argv=None) -> int:
                 fmt if requested_format is not None else None,
                 max_discussions=max_discussions,
                 max_body_chars=max_body_chars,
+                persona=requested_persona,
+                phase=requested_phase,
             )
             print(json.dumps(summary, sort_keys=True))
         elif to_stdout:

@@ -2573,5 +2573,415 @@ class MaxBodyCharsTests(unittest.TestCase):
         self.assertIn("discussion content", readme)
 
 
+class PersonaPhaseFilterTests(unittest.TestCase):
+    _run = OfflineInputTests._run
+
+    def _data(self):
+        return {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {"persona": "xulan", "phase": "blind", "content": "x-b"},
+                {"persona": "xulan", "phase": "collision", "content": "x-c"},
+                {"persona": "chengli", "phase": "blind", "content": "c-b"},
+                {"persona": "wenzheng", "phase": "resolution", "content": "w-r"},
+                {"persona": "unknown", "phase": "custom", "content": "u-custom"},
+                {"persona": 123, "phase": "blind", "content": "num-p"},
+                {"persona": "xulan", "phase": None, "content": "none-ph"},
+            ],
+        }
+
+    def _input(self, td, data):
+        path = Path(td) / "input.json"
+        path.write_text(
+            json.dumps(data, ensure_ascii=False), encoding="utf-8"
+        )
+        return path
+
+    def _contents(self, parsed):
+        return [d["content"] for d in parsed["discussions"]]
+
+    def test_single_value_filter_all_formats(self):
+        data = self._data()
+        md = fetch_report.render_report(data, persona=["xulan"])
+        self.assertEqual(md.count("### "), 3)
+        for content in ("x-b", "x-c", "none-ph"):
+            self.assertIn(content, md)
+        for content in ("c-b", "w-r", "u-custom", "num-p"):
+            self.assertNotIn(content, md)
+
+        txt = fetch_report.render_report_text(data, persona=["xulan"])
+        self.assertEqual(
+            txt.count("许岚（探索者 EXPLORER） · 独立 memo"), 1
+        )
+        self.assertEqual(
+            txt.count("许岚（探索者 EXPLORER） · 交换后更新"), 1
+        )
+        self.assertIn("none-ph", txt)
+        self.assertNotIn("c-b", txt)
+
+        html = fetch_report.render_report_html(data, persona=["xulan"])
+        self.assertEqual(html.count('<section class="discussion">'), 3)
+        self.assertIn("x-b", html)
+        self.assertIn("none-ph", html)
+        self.assertNotIn("c-b", html)
+
+        parsed = json.loads(
+            fetch_report.render_report_json(data, persona=["xulan"])
+        )
+        self.assertEqual(parsed["persona_filter"], ["xulan"])
+        self.assertNotIn("phase_filter", parsed)
+        self.assertEqual(parsed["discussions_total"], 3)
+        self.assertEqual(parsed["discussions_rendered"], 3)
+        self.assertEqual(
+            self._contents(parsed), ["x-b", "x-c", "none-ph"]
+        )
+
+    def test_multi_value_or_two_dimension_and_unknown_and_case_sensitive(self):
+        data = self._data()
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data, persona=["xulan", "wenzheng"]
+            )
+        )
+        self.assertEqual(parsed["discussions_total"], 4)
+        self.assertEqual(
+            self._contents(parsed), ["x-b", "x-c", "w-r", "none-ph"]
+        )
+
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data, phase=["blind", "resolution"]
+            )
+        )
+        self.assertEqual(parsed["discussions_total"], 4)
+        self.assertEqual(
+            self._contents(parsed), ["x-b", "c-b", "w-r", "num-p"]
+        )
+
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data,
+                persona=["xulan"],
+                phase=["blind", "resolution"],
+            )
+        )
+        self.assertEqual(parsed["discussions_total"], 1)
+        self.assertEqual(self._contents(parsed), ["x-b"])
+
+        parsed = json.loads(
+            fetch_report.render_report_json(data, persona=["unknown"])
+        )
+        self.assertEqual(self._contents(parsed), ["u-custom"])
+
+        for persona in ("XULAN", "许岚（探索者 EXPLORER）"):
+            with self.subTest(persona=persona):
+                parsed = json.loads(
+                    fetch_report.render_report_json(
+                        data, persona=[persona]
+                    )
+                )
+                self.assertEqual(parsed["discussions_total"], 0)
+                self.assertEqual(parsed["discussions"], [])
+
+    def test_non_string_persona_and_phase_never_match(self):
+        data = self._data()
+        parsed = json.loads(
+            fetch_report.render_report_json(data, persona=["123"])
+        )
+        self.assertEqual(parsed["discussions_total"], 0)
+
+        parsed = json.loads(
+            fetch_report.render_report_json(data, phase=["blind"])
+        )
+        self.assertEqual(
+            self._contents(parsed), ["x-b", "c-b", "num-p"]
+        )
+        self.assertNotIn("none-ph", self._contents(parsed))
+
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data, persona=["xulan"], phase=["blind"]
+            )
+        )
+        self.assertEqual(self._contents(parsed), ["x-b"])
+
+    def test_filter_applied_before_truncation_and_remaining_counts(self):
+        data = {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": (
+                [
+                    {
+                        "persona": "xulan",
+                        "phase": "blind",
+                        "content": f"m{i}",
+                    }
+                    for i in range(5)
+                ]
+                + [
+                    {
+                        "persona": "chengli",
+                        "phase": "collision",
+                        "content": f"n{i}",
+                    }
+                    for i in range(5)
+                ]
+            ),
+        }
+        md = fetch_report.render_report(
+            data, max_discussions=2, persona=["xulan"]
+        )
+        self.assertEqual(md.count("### "), 2)
+        self.assertIn("m0", md)
+        self.assertIn("m1", md)
+        self.assertNotIn("m2", md)
+        self.assertNotIn("n0", md)
+        self.assertIn("（另有 3 条记录未渲染）", md)
+
+        txt = fetch_report.render_report_text(
+            data, max_discussions=2, persona=["xulan"]
+        )
+        self.assertEqual(
+            txt.count("许岚（探索者 EXPLORER） · 独立 memo"), 2
+        )
+        self.assertIn("（另有 3 条记录未渲染）", txt)
+        self.assertNotIn("n0", txt)
+
+        html = fetch_report.render_report_html(
+            data, max_discussions=2, persona=["xulan"]
+        )
+        self.assertEqual(html.count('<section class="discussion">'), 2)
+        self.assertIn("（另有 3 条记录未渲染）", html)
+        self.assertNotIn("n0", html)
+
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data, max_discussions=2, persona=["xulan"]
+            )
+        )
+        self.assertEqual(parsed["discussions_total"], 5)
+        self.assertEqual(parsed["discussions_rendered"], 2)
+        self.assertEqual(self._contents(parsed), ["m0", "m1"])
+
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data, max_discussions=0, persona=["xulan"]
+            )
+        )
+        self.assertEqual(parsed["discussions"], [])
+        self.assertEqual(parsed["discussions_total"], 5)
+        self.assertEqual(parsed["discussions_rendered"], 0)
+
+    def test_json_and_check_echo_filters_and_filtered_counts(self):
+        data = self._data()
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--check",
+                    "--persona",
+                    "xulan",
+                    "--max-discussions",
+                    "1",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            self.assertEqual(summary["persona_filter"], ["xulan"])
+            self.assertNotIn("phase_filter", summary)
+            self.assertEqual(summary["discussions_total"], 3)
+            self.assertEqual(summary["discussions_rendered"], 1)
+            report = fetch_report.render_report(
+                data, max_discussions=1, persona=["xulan"]
+            )
+            self.assertEqual(summary["lines"], report.count("\n") + 1)
+            self.assertEqual(summary["chars"], len(report))
+            self.assertFalse((Path(td) / "report.md").exists())
+
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--check",
+                    "--persona=xulan",
+                    "--phase=blind",
+                    "--phase=resolution",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            self.assertEqual(summary["persona_filter"], ["xulan"])
+            self.assertEqual(summary["phase_filter"], ["blind", "resolution"])
+            self.assertEqual(summary["discussions_total"], 1)
+            self.assertEqual(summary["discussions_rendered"], 1)
+
+    def test_cli_spaced_and_equals_repeatable_and_composes_with_toc(self):
+        data = self._data()
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            persona = ["xulan", "wenzheng"]
+            phase = ["blind", "resolution"]
+            expected = {
+                "md": fetch_report.render_report(
+                    data, persona=persona, phase=phase
+                ),
+                "txt": fetch_report.render_report_text(
+                    data, persona=persona, phase=phase
+                ),
+                "html": fetch_report.render_report_html(
+                    data, persona=persona, phase=phase
+                ),
+                "json": fetch_report.render_report_json(
+                    data, persona=persona, phase=phase
+                ),
+            }
+            for fmt, exp in expected.items():
+                with self.subTest(fmt=fmt):
+                    rc, stdout, stderr, _ = self._run(
+                        [
+                            "--input-json",
+                            str(path),
+                            "--format",
+                            fmt,
+                            "--stdout",
+                            "--persona",
+                            "xulan",
+                            "--persona=wenzheng",
+                            "--phase",
+                            "blind",
+                            "--phase=resolution",
+                        ],
+                        td,
+                    )
+                    self.assertEqual(rc, 0, stderr)
+                    self.assertEqual(stdout, exp.rstrip("\n") + "\n")
+
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--toc",
+                    "--stdout",
+                    "--persona",
+                    "xulan",
+                    "--phase=blind",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            self.assertEqual(
+                stdout,
+                fetch_report.render_report(
+                    data, toc=True, persona=["xulan"], phase=["blind"]
+                ).rstrip("\n")
+                + "\n",
+            )
+            self.assertIn("[许岚（探索者 EXPLORER） · 独立 memo]", stdout)
+            self.assertNotIn("[程砺（哨兵 SENTINEL） · 独立 memo]", stdout)
+
+    def test_empty_values_fail_with_error_and_usage(self):
+        data = self._data()
+        cases = [
+            ["--persona"],
+            ["--persona", ""],
+            ["--persona="],
+            ["--persona", "--toc"],
+            ["--phase"],
+            ["--phase", ""],
+            ["--phase="],
+            ["--phase", "--toc"],
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            for extra in cases:
+                with self.subTest(extra=extra):
+                    rc, stdout, stderr, _ = self._run(
+                        ["--input-json", str(path), *extra], td
+                    )
+                    self.assertEqual(rc, 1)
+                    self.assertEqual(stdout, "")
+                    lines = stderr.splitlines()
+                    self.assertTrue(lines[0].startswith("error: "))
+                    self.assertIn("requires a value", lines[0])
+                    self.assertIn("usage:", stderr)
+                    self.assertNotIn("Traceback", stderr)
+                    self.assertFalse((Path(td) / "report.md").exists())
+
+    def test_function_layer_rejects_invalid_filters(self):
+        data = self._data()
+        for fn in (
+            fetch_report.render_report,
+            fetch_report.render_report_text,
+            fetch_report.render_report_html,
+            fetch_report.render_report_json,
+        ):
+            for name in ("persona", "phase"):
+                for bad in ("xulan", [], [""], [1], [None], 5, {"xulan"}):
+                    with self.subTest(fn=fn.__name__, name=name, bad=bad):
+                        with self.assertRaises(ValueError):
+                            fn(data, **{name: bad})
+        report = fetch_report.render_report(data)
+        for name in ("persona", "phase"):
+            for bad in ("xulan", [], [""], [1], [None], 5, {"xulan"}):
+                with self.subTest(fn="summarize_report", name=name, bad=bad):
+                    with self.assertRaises(ValueError):
+                        fetch_report.summarize_report(
+                            data, report, **{name: bad}
+                        )
+
+    def test_unset_filters_are_byte_identical(self):
+        data = self._data()
+        for fn in (
+            fetch_report.render_report,
+            fetch_report.render_report_text,
+            fetch_report.render_report_html,
+            fetch_report.render_report_json,
+        ):
+            with self.subTest(fn=fn.__name__):
+                self.assertEqual(
+                    fn(data), fn(data, persona=None, phase=None)
+                )
+        parsed = json.loads(fetch_report.render_report_json(data))
+        self.assertNotIn("persona_filter", parsed)
+        self.assertNotIn("phase_filter", parsed)
+        report = fetch_report.render_report(data)
+        summary = fetch_report.summarize_report(data, report)
+        self.assertNotIn("persona_filter", summary)
+        self.assertNotIn("phase_filter", summary)
+        self.assertEqual(summary["discussions_total"], 7)
+        self.assertEqual(summary["discussions_rendered"], 7)
+
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--check"], td
+            )
+            self.assertEqual(rc, 0, stderr)
+            self.assertEqual(
+                json.loads(stdout),
+                fetch_report.summarize_report(data, report),
+            )
+
+    def test_usage_and_readme_document_filters(self):
+        self.assertIn("--persona VALUE", fetch_report.USAGE)
+        self.assertIn("--persona=VALUE", fetch_report.USAGE)
+        self.assertIn("--phase VALUE", fetch_report.USAGE)
+        self.assertIn("--phase=VALUE", fetch_report.USAGE)
+        self.assertIn("repeatable", fetch_report.USAGE)
+        self.assertIn("case-sensitive", fetch_report.USAGE)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("--persona VALUE", readme)
+        self.assertIn("--persona=VALUE", readme)
+        self.assertIn("--phase VALUE", readme)
+        self.assertIn("--phase=VALUE", readme)
+        self.assertIn("persona_filter", readme)
+        self.assertIn("phase_filter", readme)
+
+
 if __name__ == "__main__":
     unittest.main()
