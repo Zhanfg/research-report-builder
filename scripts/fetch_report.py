@@ -373,6 +373,7 @@ def _filter_discussions(
     phase=None,
     exclude_persona=None,
     exclude_phase=None,
+    search=None,
 ):
     """Return discussions matching exact raw persona/phase values.
 
@@ -386,6 +387,7 @@ def _filter_discussions(
         and phase is None
         and exclude_persona is None
         and exclude_phase is None
+        and search is None
     ):
         return discussions
     persona_values = set(persona) if persona is not None else None
@@ -395,6 +397,9 @@ def _filter_discussions(
     )
     exclude_phase_values = (
         set(exclude_phase) if exclude_phase is not None else None
+    )
+    search_terms = (
+        [term.casefold() for term in search] if search is not None else None
     )
     filtered = []
     for d in discussions:
@@ -426,6 +431,17 @@ def _filter_discussions(
                 and raw_phase in exclude_phase_values
             ):
                 continue
+        if search_terms is not None:
+            haystacks = [
+                d.get(field).casefold()
+                for field in ("persona", "phase", "content")
+                if isinstance(d.get(field), str)
+            ]
+            if not all(
+                any(term in haystack for haystack in haystacks)
+                for term in search_terms
+            ):
+                continue
         filtered.append(d)
     return filtered
 
@@ -440,6 +456,7 @@ def render_report(
     exclude_persona=None,
     exclude_phase=None,
     sort_discussions=None,
+    search=None,
 ) -> str:
     """Validate an API payload and render it as report.md text."""
     max_discussions = validate_max_discussions(max_discussions)
@@ -451,6 +468,7 @@ def render_report(
     )
     exclude_phase = validate_filter_values(exclude_phase, "exclude_phase")
     sort_discussions = validate_sort_discussions(sort_discussions)
+    search = validate_filter_values(search, "search")
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _filter_discussions(
@@ -459,6 +477,7 @@ def render_report(
             phase,
             exclude_persona,
             exclude_phase,
+            search,
         ),
         sort_discussions,
     )
@@ -542,6 +561,7 @@ def render_report_text(
     exclude_persona=None,
     exclude_phase=None,
     sort_discussions=None,
+    search=None,
 ) -> str:
     """Validate an API payload and render it as plain text."""
     max_discussions = validate_max_discussions(max_discussions)
@@ -553,6 +573,7 @@ def render_report_text(
     )
     exclude_phase = validate_filter_values(exclude_phase, "exclude_phase")
     sort_discussions = validate_sort_discussions(sort_discussions)
+    search = validate_filter_values(search, "search")
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _filter_discussions(
@@ -561,6 +582,7 @@ def render_report_text(
             phase,
             exclude_persona,
             exclude_phase,
+            search,
         ),
         sort_discussions,
     )
@@ -655,6 +677,7 @@ def render_report_html(
     exclude_persona=None,
     exclude_phase=None,
     sort_discussions=None,
+    search=None,
 ) -> str:
     """Validate an API payload and render it as a standalone HTML5 document."""
     max_discussions = validate_max_discussions(max_discussions)
@@ -666,6 +689,7 @@ def render_report_html(
     )
     exclude_phase = validate_filter_values(exclude_phase, "exclude_phase")
     sort_discussions = validate_sort_discussions(sort_discussions)
+    search = validate_filter_values(search, "search")
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _filter_discussions(
@@ -674,6 +698,7 @@ def render_report_html(
             phase,
             exclude_persona,
             exclude_phase,
+            search,
         ),
         sort_discussions,
     )
@@ -801,6 +826,7 @@ def render_report_json(
     exclude_persona=None,
     exclude_phase=None,
     sort_discussions=None,
+    search=None,
 ) -> str:
     """Validate an API payload and render it as a JSON document."""
     max_discussions = validate_max_discussions(max_discussions)
@@ -812,6 +838,7 @@ def render_report_json(
     )
     exclude_phase = validate_filter_values(exclude_phase, "exclude_phase")
     sort_discussions = validate_sort_discussions(sort_discussions)
+    search = validate_filter_values(search, "search")
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _filter_discussions(
@@ -820,6 +847,7 @@ def render_report_json(
             phase,
             exclude_persona,
             exclude_phase,
+            search,
         ),
         sort_discussions,
     )
@@ -865,6 +893,8 @@ def render_report_json(
         report["exclude_phase_filter"] = exclude_phase
     if sort_discussions is not None:
         report["sort_discussions"] = sort_discussions
+    if search is not None:
+        report["search_filter"] = search
     return json.dumps(report, ensure_ascii=False, indent=2)
 
 
@@ -879,6 +909,7 @@ def summarize_report(
     exclude_persona=None,
     exclude_phase=None,
     sort_discussions=None,
+    search=None,
 ) -> dict:
     """Machine-readable summary of a successfully rendered report.
 
@@ -895,6 +926,7 @@ def summarize_report(
     )
     exclude_phase = validate_filter_values(exclude_phase, "exclude_phase")
     sort_discussions = validate_sort_discussions(sort_discussions)
+    search = validate_filter_values(search, "search")
     discussions = data.get("discussions", []) if isinstance(data, dict) else []
     dict_discussions = (
         [d for d in discussions if isinstance(d, dict)]
@@ -908,6 +940,7 @@ def summarize_report(
             phase,
             exclude_persona,
             exclude_phase,
+            search,
         ),
         sort_discussions,
     )
@@ -931,6 +964,8 @@ def summarize_report(
         summary["exclude_phase_filter"] = exclude_phase
     if sort_discussions is not None:
         summary["sort_discussions"] = sort_discussions
+    if search is not None:
+        summary["search_filter"] = search
     return summary
 
 
@@ -1024,6 +1059,13 @@ options:
                        values last; applied after filters and before
                        --max-discussions; also accepts
                        --sort-discussions=VALUE)
+  --search TEXT        only render discussions where TEXT occurs
+                       (case-insensitive substring) in the raw persona,
+                       phase, or content (repeatable; multiple terms are
+                       AND-ed, each term may match a different field;
+                       non-string fields never match; also accepts
+                       --search=TEXT); applied with the other filters
+                       before --max-discussions
   --stdout             write the rendered output to stdout instead of
                        creating report.md, report.html, report.txt, or
                        report.json
@@ -1058,6 +1100,7 @@ def _parse_args(args):
     exclude_persona_filter = []
     exclude_phase_filter = []
     sort_discussions = None
+    search_filter = []
     i = 0
     while i < len(args):
         arg = args[i]
@@ -1250,6 +1293,21 @@ def _parse_args(args):
                 )
             sort_discussions = value
             i += 1
+        elif arg == "--search":
+            if (
+                i + 1 >= len(args)
+                or not args[i + 1]
+                or args[i + 1].startswith("--")
+            ):
+                raise ValueError("--search requires a value")
+            search_filter.append(args[i + 1])
+            i += 2
+        elif arg.startswith("--search="):
+            value = arg.split("=", 1)[1]
+            if not value:
+                raise ValueError("--search requires a value")
+            search_filter.append(value)
+            i += 1
         elif arg == "--output":
             if i + 1 >= len(args) or not args[i + 1] or args[i + 1].startswith("--"):
                 raise ValueError("--output requires a path")
@@ -1312,6 +1370,7 @@ def _parse_args(args):
         exclude_persona_filter or None,
         exclude_phase_filter or None,
         sort_discussions,
+        search_filter or None,
     )
 
 
@@ -1334,6 +1393,7 @@ def main(argv=None) -> int:
             requested_exclude_persona,
             requested_exclude_phase,
             requested_sort_discussions,
+            requested_search,
         ) = _parse_args(args)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -1387,6 +1447,7 @@ def main(argv=None) -> int:
                 exclude_persona=requested_exclude_persona,
                 exclude_phase=requested_exclude_phase,
                 sort_discussions=requested_sort_discussions,
+                search=requested_search,
             )
         elif fmt == "txt":
             report = render_report_text(
@@ -1399,6 +1460,7 @@ def main(argv=None) -> int:
                 exclude_persona=requested_exclude_persona,
                 exclude_phase=requested_exclude_phase,
                 sort_discussions=requested_sort_discussions,
+                search=requested_search,
             )
         elif fmt == "json":
             report = render_report_json(
@@ -1410,6 +1472,7 @@ def main(argv=None) -> int:
                 exclude_persona=requested_exclude_persona,
                 exclude_phase=requested_exclude_phase,
                 sort_discussions=requested_sort_discussions,
+                search=requested_search,
             )
         else:
             report = render_report(
@@ -1422,6 +1485,7 @@ def main(argv=None) -> int:
                 exclude_persona=requested_exclude_persona,
                 exclude_phase=requested_exclude_phase,
                 sort_discussions=requested_sort_discussions,
+                search=requested_search,
             )
         if check:
             summary = summarize_report(
@@ -1435,6 +1499,7 @@ def main(argv=None) -> int:
                 exclude_persona=requested_exclude_persona,
                 exclude_phase=requested_exclude_phase,
                 sort_discussions=requested_sort_discussions,
+                search=requested_search,
             )
             print(json.dumps(summary, sort_keys=True))
         elif to_stdout:

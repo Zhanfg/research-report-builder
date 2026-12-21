@@ -3625,5 +3625,93 @@ class SortDiscussionTests(unittest.TestCase):
         self.assertIn("sort_discussions", readme)
 
 
+class SearchDiscussionTests(unittest.TestCase):
+    _run = OfflineInputTests._run
+
+    def _data(self):
+        return {"ok": True, "research": {"project_name": "P"}, "discussions": [
+            {"persona": "XuLan", "phase": "blind", "content": "Alpha memo"},
+            {"persona": "chengli", "phase": "collision", "content": "beta alpha"},
+            {"persona": 123, "phase": None, "content": 456},
+            {"persona": "chengli", "phase": "blind", "content": "gamma"},
+        ]}
+
+    def _contents(self, parsed):
+        return [d["content"] for d in parsed["discussions"]]
+
+    def test_search_case_insensitive_across_fields_and_terms(self):
+        data = self._data()
+        parsed = json.loads(fetch_report.render_report_json(data, search=["ALPHA"]))
+        self.assertEqual(self._contents(parsed), ["Alpha memo", "beta alpha"])
+        self.assertEqual(parsed["search_filter"], ["ALPHA"])
+        self.assertEqual(parsed["discussions_total"], 2)
+        # Each term may match a different field; terms are AND-ed.
+        parsed = json.loads(fetch_report.render_report_json(data, search=["xulan", "BLIND"]))
+        self.assertEqual(self._contents(parsed), ["Alpha memo"])
+        parsed = json.loads(fetch_report.render_report_json(data, search=["alpha", "gamma"]))
+        self.assertEqual(self._contents(parsed), [])
+        self.assertEqual(parsed["discussions_total"], 0)
+
+    def test_search_unset_byte_identical_and_all_formats(self):
+        data = self._data()
+        for render in (fetch_report.render_report, fetch_report.render_report_text,
+                       fetch_report.render_report_html):
+            self.assertNotIn("search_filter", render(data))
+            out = render(data, search=["gamma"])
+            self.assertIn("gamma", out); self.assertNotIn("Alpha memo", out)
+        self.assertNotIn("search_filter", json.loads(fetch_report.render_report_json(data)))
+
+    def test_search_before_truncation_and_with_filters_sort(self):
+        data = self._data()
+        parsed = json.loads(fetch_report.render_report_json(
+            data, search=["alpha"], max_discussions=1))
+        self.assertEqual(self._contents(parsed), ["Alpha memo"])
+        self.assertEqual((parsed["discussions_total"], parsed["discussions_rendered"]), (2, 1))
+        parsed = json.loads(fetch_report.render_report_json(
+            data, search=["chengli"], exclude_phase=["blind"], sort_discussions="phase"))
+        self.assertEqual(self._contents(parsed), ["beta alpha"])
+
+    def test_cli_search_check_echo_and_errors(self):
+        data = self._data()
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "input.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--format=json", "--search=ALPHA",
+                 "--search", "memo", "--stdout"], td)
+            self.assertEqual(rc, 0, stderr)
+            parsed = json.loads(stdout)
+            self.assertEqual(parsed["search_filter"], ["ALPHA", "memo"])
+            self.assertEqual(self._contents(parsed), ["Alpha memo"])
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--search", "alpha", "--check"], td)
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            self.assertEqual(summary["search_filter"], ["alpha"])
+            self.assertEqual(summary["discussions_total"], 2)
+            for bad in (["--search"], ["--search="], ["--search", "--stdout"]):
+                rc, stdout, stderr, _ = self._run(
+                    ["--input-json", str(path), "--stdout"] + bad, td)
+                self.assertEqual(rc, 1, bad); self.assertIn("error:", stderr)
+
+    def test_function_layer_rejects_invalid_search(self):
+        data = self._data()
+        for render in (fetch_report.render_report, fetch_report.render_report_text,
+                       fetch_report.render_report_html, fetch_report.render_report_json):
+            for bad in ("alpha", [], [""], [123]):
+                with self.assertRaises(ValueError):
+                    render(data, search=bad)
+        with self.assertRaises(ValueError):
+            fetch_report.summarize_report(data, "x", search="alpha")
+
+    def test_usage_and_readme_document_search(self):
+        self.assertIn("--search TEXT", fetch_report.USAGE)
+        self.assertIn("--search=TEXT", fetch_report.USAGE)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("--search TEXT", readme)
+        self.assertIn("--search=TEXT", readme)
+        self.assertIn("search_filter", readme)
+
+
 if __name__ == "__main__":
     unittest.main()
