@@ -4162,5 +4162,88 @@ class DedupeDiscussionTests(unittest.TestCase):
         self.assertIn("dedupe_discussions", readme)
 
 
+class ReverseDiscussionTests(unittest.TestCase):
+    _run = OfflineInputTests._run
+
+    def _data(self):
+        return {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {"persona": "b", "phase": "blind", "content": "one"},
+                {"persona": "a", "phase": "blind", "content": "two"},
+                {"persona": "c", "phase": "blind", "content": "three"},
+            ],
+        }
+
+    def _contents(self, **kw):
+        parsed = json.loads(
+            fetch_report.render_report_json(self._data(), **kw)
+        )
+        return parsed, [d["content"] for d in parsed["discussions"]]
+
+    def test_reverse_alone_and_echo(self):
+        parsed, contents = self._contents(reverse_discussions=True)
+        self.assertEqual(contents, ["three", "two", "one"])
+        self.assertTrue(parsed["reverse_discussions"])
+
+    def test_reverse_after_sort_before_cap(self):
+        # Sorted by persona: two(a), one(b), three(c); reversed then cap 2.
+        _, contents = self._contents(
+            sort_discussions="persona",
+            reverse_discussions=True,
+            max_discussions=2,
+        )
+        self.assertEqual(contents, ["three", "one"])
+
+    def test_reverse_with_filter_and_check_counts(self):
+        data = self._data()
+        summary = fetch_report.summarize_report(
+            data,
+            fetch_report.render_report(data, reverse_discussions=True),
+            reverse_discussions=True,
+            max_discussions=2,
+        )
+        self.assertEqual(summary["discussions_total"], 3)
+        self.assertEqual(summary["discussions_rendered"], 2)
+        self.assertTrue(summary["reverse_discussions"])
+
+    def test_absent_byte_identical_and_no_echo(self):
+        data = self._data()
+        self.assertEqual(
+            fetch_report.render_report(data),
+            fetch_report.render_report(data, reverse_discussions=False),
+        )
+        parsed, _ = self._contents()
+        self.assertNotIn("reverse_discussions", parsed)
+
+    def test_cli_duplicate_and_value_rejected(self):
+        for argv in (
+            ["--reverse-discussions", "--reverse-discussions"],
+            ["--reverse-discussions=true"],
+            ["--reverse-discussions="],
+        ):
+            with tempfile.TemporaryDirectory() as td:
+                rc, stdout, stderr, _fetch = self._run(
+                    ["--input-json", "-", "--stdout"] + argv,
+                    td,
+                    stdin=json.dumps(self._data()),
+                )
+            self.assertNotEqual(rc, 0, argv)
+            self.assertIn("--reverse-discussions", stderr)
+
+    def test_function_layer_rejects_invalid_reverse_flag(self):
+        with self.assertRaises(ValueError):
+            fetch_report.render_report(
+                self._data(), reverse_discussions="true"
+            )
+
+    def test_usage_and_readme_document_reverse(self):
+        self.assertIn("--reverse-discussions", fetch_report.USAGE)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("--reverse-discussions", readme)
+        self.assertIn("reverse_discussions", readme)
+
+
 if __name__ == "__main__":
     unittest.main()
