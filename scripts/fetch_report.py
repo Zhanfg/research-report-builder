@@ -355,6 +355,20 @@ def validate_dedupe_discussions(value):
     return value
 
 
+def validate_reverse_discussions(value):
+    """Validate the optional discussion reversal flag."""
+    if not isinstance(value, bool):
+        raise ValueError("reverse_discussions must be a boolean")
+    return value
+
+
+def _reverse_discussions(discussions, reverse_discussions):
+    """Reverse discussion order when requested (after sort, before cap)."""
+    if not reverse_discussions:
+        return discussions
+    return list(reversed(discussions))
+
+
 def _dedupe_discussions(discussions, dedupe_discussions):
     """Drop exact duplicate raw (persona, phase, content) triples.
 
@@ -513,6 +527,7 @@ def render_report(
     search=None,
     exclude_search=None,
     dedupe_discussions: bool = False,
+    reverse_discussions: bool = False,
 ) -> str:
     """Validate an API payload and render it as report.md text."""
     max_discussions = validate_max_discussions(max_discussions)
@@ -529,6 +544,7 @@ def render_report(
         exclude_search, "exclude_search"
     )
     dedupe_discussions = validate_dedupe_discussions(dedupe_discussions)
+    reverse_discussions = validate_reverse_discussions(reverse_discussions)
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _dedupe_discussions(
@@ -545,6 +561,7 @@ def render_report(
         ),
         sort_discussions,
     )
+    discussions = _reverse_discussions(discussions, reverse_discussions)
     title_md = f"研究项目：{one_line(r.get('project_name'))}"
     title_plain = f"研究项目：{_collapse_whitespace(r.get('project_name'))}"
 
@@ -628,6 +645,7 @@ def render_report_text(
     search=None,
     exclude_search=None,
     dedupe_discussions: bool = False,
+    reverse_discussions: bool = False,
 ) -> str:
     """Validate an API payload and render it as plain text."""
     max_discussions = validate_max_discussions(max_discussions)
@@ -644,6 +662,7 @@ def render_report_text(
         exclude_search, "exclude_search"
     )
     dedupe_discussions = validate_dedupe_discussions(dedupe_discussions)
+    reverse_discussions = validate_reverse_discussions(reverse_discussions)
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _dedupe_discussions(
@@ -660,6 +679,7 @@ def render_report_text(
         ),
         sort_discussions,
     )
+    discussions = _reverse_discussions(discussions, reverse_discussions)
     title_plain = f"研究项目：{_render_text_line(r.get('project_name'))}"
 
     notes_present = bool(r.get("notes"))
@@ -754,6 +774,7 @@ def render_report_html(
     search=None,
     exclude_search=None,
     dedupe_discussions: bool = False,
+    reverse_discussions: bool = False,
 ) -> str:
     """Validate an API payload and render it as a standalone HTML5 document."""
     max_discussions = validate_max_discussions(max_discussions)
@@ -770,6 +791,7 @@ def render_report_html(
         exclude_search, "exclude_search"
     )
     dedupe_discussions = validate_dedupe_discussions(dedupe_discussions)
+    reverse_discussions = validate_reverse_discussions(reverse_discussions)
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _dedupe_discussions(
@@ -786,6 +808,7 @@ def render_report_html(
         ),
         sort_discussions,
     )
+    discussions = _reverse_discussions(discussions, reverse_discussions)
     project = _html_line(r.get("project_name"))
     title = f"研究项目：{project}"
     title_plain = f"研究项目：{_collapse_whitespace(r.get('project_name'))}"
@@ -913,6 +936,7 @@ def render_report_json(
     search=None,
     exclude_search=None,
     dedupe_discussions: bool = False,
+    reverse_discussions: bool = False,
 ) -> str:
     """Validate an API payload and render it as a JSON document."""
     max_discussions = validate_max_discussions(max_discussions)
@@ -929,6 +953,7 @@ def render_report_json(
         exclude_search, "exclude_search"
     )
     dedupe_discussions = validate_dedupe_discussions(dedupe_discussions)
+    reverse_discussions = validate_reverse_discussions(reverse_discussions)
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _dedupe_discussions(
@@ -945,6 +970,7 @@ def render_report_json(
         ),
         sort_discussions,
     )
+    discussions = _reverse_discussions(discussions, reverse_discussions)
 
     notes_present = bool(r.get("notes"))
     notes = (
@@ -993,6 +1019,8 @@ def render_report_json(
         report["exclude_search_filter"] = exclude_search
     if dedupe_discussions:
         report["dedupe_discussions"] = True
+    if reverse_discussions:
+        report["reverse_discussions"] = True
     return json.dumps(report, ensure_ascii=False, indent=2)
 
 
@@ -1010,6 +1038,7 @@ def summarize_report(
     search=None,
     exclude_search=None,
     dedupe_discussions: bool = False,
+    reverse_discussions: bool = False,
 ) -> dict:
     """Machine-readable summary of a successfully rendered report.
 
@@ -1031,6 +1060,7 @@ def summarize_report(
         exclude_search, "exclude_search"
     )
     dedupe_discussions = validate_dedupe_discussions(dedupe_discussions)
+    reverse_discussions = validate_reverse_discussions(reverse_discussions)
     discussions = data.get("discussions", []) if isinstance(data, dict) else []
     dict_discussions = (
         [d for d in discussions if isinstance(d, dict)]
@@ -1052,6 +1082,7 @@ def summarize_report(
         ),
         sort_discussions,
     )
+    filtered = _reverse_discussions(filtered, reverse_discussions)
     total = len(filtered)
     summary = {
         "ok": True,
@@ -1078,6 +1109,8 @@ def summarize_report(
         summary["exclude_search_filter"] = exclude_search
     if dedupe_discussions:
         summary["dedupe_discussions"] = True
+    if reverse_discussions:
+        summary["reverse_discussions"] = True
     return summary
 
 
@@ -1192,6 +1225,10 @@ options:
                        missing or non-string field are never deduped);
                        applied after filters and before --sort-discussions
                        and --max-discussions
+  --reverse-discussions
+                       reverse discussion order after filters, dedupe
+                       and --sort-discussions, before --max-discussions
+                       truncation (boolean flag, no value)
   --stdout             write the rendered output to stdout instead of
                        creating report.md, report.html, report.txt, or
                        report.json
@@ -1229,6 +1266,7 @@ def _parse_args(args):
     search_filter = []
     exclude_search_filter = []
     dedupe_discussions = False
+    reverse_discussions = False
     i = 0
     while i < len(args):
         arg = args[i]
@@ -1460,6 +1498,15 @@ def _parse_args(args):
             i += 1
         elif arg.startswith("--dedupe-discussions="):
             raise ValueError("--dedupe-discussions does not take a value")
+        elif arg == "--reverse-discussions":
+            if reverse_discussions:
+                raise ValueError(
+                    "--reverse-discussions specified more than once"
+                )
+            reverse_discussions = True
+            i += 1
+        elif arg.startswith("--reverse-discussions="):
+            raise ValueError("--reverse-discussions does not take a value")
         elif arg == "--output":
             if i + 1 >= len(args) or not args[i + 1] or args[i + 1].startswith("--"):
                 raise ValueError("--output requires a path")
@@ -1525,6 +1572,7 @@ def _parse_args(args):
         search_filter or None,
         exclude_search_filter or None,
         dedupe_discussions,
+        reverse_discussions,
     )
 
 
@@ -1550,6 +1598,7 @@ def main(argv=None) -> int:
             requested_search,
             requested_exclude_search,
             requested_dedupe_discussions,
+            requested_reverse_discussions,
         ) = _parse_args(args)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -1606,6 +1655,7 @@ def main(argv=None) -> int:
                 search=requested_search,
                 exclude_search=requested_exclude_search,
                 dedupe_discussions=requested_dedupe_discussions,
+                reverse_discussions=requested_reverse_discussions,
             )
         elif fmt == "txt":
             report = render_report_text(
@@ -1621,6 +1671,7 @@ def main(argv=None) -> int:
                 search=requested_search,
                 exclude_search=requested_exclude_search,
                 dedupe_discussions=requested_dedupe_discussions,
+                reverse_discussions=requested_reverse_discussions,
             )
         elif fmt == "json":
             report = render_report_json(
@@ -1635,6 +1686,7 @@ def main(argv=None) -> int:
                 search=requested_search,
                 exclude_search=requested_exclude_search,
                 dedupe_discussions=requested_dedupe_discussions,
+                reverse_discussions=requested_reverse_discussions,
             )
         else:
             report = render_report(
@@ -1650,6 +1702,7 @@ def main(argv=None) -> int:
                 search=requested_search,
                 exclude_search=requested_exclude_search,
                 dedupe_discussions=requested_dedupe_discussions,
+                reverse_discussions=requested_reverse_discussions,
             )
         if check:
             summary = summarize_report(
@@ -1666,6 +1719,7 @@ def main(argv=None) -> int:
                 search=requested_search,
                 exclude_search=requested_exclude_search,
                 dedupe_discussions=requested_dedupe_discussions,
+                reverse_discussions=requested_reverse_discussions,
             )
             print(json.dumps(summary, sort_keys=True))
         elif to_stdout:
