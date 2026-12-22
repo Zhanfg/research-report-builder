@@ -3713,6 +3713,179 @@ class SearchDiscussionTests(unittest.TestCase):
         self.assertIn("search_filter", readme)
 
 
+class ExcludeSearchDiscussionTests(unittest.TestCase):
+    _run = OfflineInputTests._run
+
+    def _data(self):
+        return {"ok": True, "research": {"project_name": "P"}, "discussions": [
+            {"persona": "XuLan", "phase": "blind", "content": "Alpha memo"},
+            {"persona": "chengli", "phase": "collision", "content": "beta alpha"},
+            {"persona": 123, "phase": None, "content": 456},
+            {"persona": "chengli", "phase": "blind", "content": "gamma"},
+        ]}
+
+    def _contents(self, parsed):
+        return [d["content"] for d in parsed["discussions"]]
+
+    def test_basic_exclude_and_case_insensitive_cross_field(self):
+        data = self._data()
+        parsed = json.loads(fetch_report.render_report_json(
+            data, exclude_search=["ALPHA"]))
+        self.assertEqual(self._contents(parsed), ["456", "gamma"])
+        self.assertEqual(parsed["exclude_search_filter"], ["ALPHA"])
+        self.assertEqual(parsed["discussions_total"], 2)
+        # Term can match persona/phase/content fields.
+        parsed = json.loads(fetch_report.render_report_json(
+            data, exclude_search=["XULAN"]))
+        self.assertEqual(self._contents(parsed), ["beta alpha", "456", "gamma"])
+        parsed = json.loads(fetch_report.render_report_json(
+            data, exclude_search=["blind"]))
+        self.assertEqual(self._contents(parsed), ["beta alpha", "456"])
+
+    def test_multiple_terms_are_any_of(self):
+        data = self._data()
+        parsed = json.loads(fetch_report.render_report_json(
+            data, exclude_search=["alpha", "gamma"]))
+        self.assertEqual(self._contents(parsed), ["456"])
+        self.assertEqual(parsed["discussions_total"], 1)
+        parsed = json.loads(fetch_report.render_report_json(
+            data, exclude_search=["alpha", "gamma", "nomatch"]))
+        self.assertEqual(self._contents(parsed), ["456"])
+        parsed = json.loads(fetch_report.render_report_json(
+            data, exclude_search=["alpha", "nomatch"]))
+        self.assertEqual(self._contents(parsed), ["456", "gamma"])
+
+    def test_non_string_fields_never_match(self):
+        data = self._data()
+        parsed = json.loads(fetch_report.render_report_json(
+            data, exclude_search=["123", "456", "none"]))
+        self.assertEqual(parsed["discussions_total"], 4)
+        self.assertEqual(self._contents(parsed),
+                         ["Alpha memo", "beta alpha", "456", "gamma"])
+        # A string field on the same entry still matches normally.
+        parsed = json.loads(fetch_report.render_report_json(
+            data, exclude_search=["chengli"]))
+        self.assertEqual(self._contents(parsed),
+                         ["Alpha memo", "456"])
+
+    def test_combined_with_search_exclusion_wins(self):
+        data = self._data()
+        parsed = json.loads(fetch_report.render_report_json(
+            data, search=["alpha"], exclude_search=["beta"]))
+        self.assertEqual(self._contents(parsed), ["Alpha memo"])
+        parsed = json.loads(fetch_report.render_report_json(
+            data, search=["alpha"], exclude_search=["alpha"]))
+        self.assertEqual(self._contents(parsed), [])
+        self.assertEqual(parsed["discussions_total"], 0)
+        self.assertEqual(parsed["search_filter"], ["alpha"])
+        self.assertEqual(parsed["exclude_search_filter"], ["alpha"])
+
+    def test_combined_with_persona_filter_and_truncation_counts(self):
+        data = self._data()
+        parsed = json.loads(fetch_report.render_report_json(
+            data, persona=["chengli"], exclude_search=["gamma"]))
+        self.assertEqual(self._contents(parsed), ["beta alpha"])
+        self.assertEqual(parsed["discussions_total"], 1)
+
+        data = {"ok": True, "research": {"project_name": "P"}, "discussions": [
+            {"persona": "chengli", "phase": "blind", "content": "keep"},
+            {"persona": "chengli", "phase": "blind", "content": "drop1"},
+            {"persona": "chengli", "phase": "blind", "content": "keep2"},
+            {"persona": "chengli", "phase": "blind", "content": "drop2"},
+        ]}
+        parsed = json.loads(fetch_report.render_report_json(
+            data, exclude_search=["drop"], max_discussions=1))
+        self.assertEqual(self._contents(parsed), ["keep"])
+        self.assertEqual(
+            (parsed["discussions_total"], parsed["discussions_rendered"]),
+            (2, 1))
+        for render in (fetch_report.render_report, fetch_report.render_report_text,
+                       fetch_report.render_report_html):
+            out = render(data, exclude_search=["drop"], max_discussions=1)
+            self.assertIn("另有 1 条记录未渲染", out)
+        summary = fetch_report.summarize_report(
+            data, fetch_report.render_report(
+                data, exclude_search=["drop"], max_discussions=1),
+            exclude_search=["drop"], max_discussions=1)
+        self.assertEqual(
+            (summary["discussions_total"], summary["discussions_rendered"]),
+            (2, 1))
+        self.assertEqual(summary["exclude_search_filter"], ["drop"])
+
+    def test_cli_json_and_check_echo_present_and_absent(self):
+        data = self._data()
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "input.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--format=json",
+                 "--exclude-search=ALPHA", "--exclude-search", "beta",
+                 "--stdout"], td)
+            self.assertEqual(rc, 0, stderr)
+            parsed = json.loads(stdout)
+            self.assertEqual(parsed["exclude_search_filter"],
+                             ["ALPHA", "beta"])
+            self.assertEqual(self._contents(parsed), ["456", "gamma"])
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--format=json", "--stdout"], td)
+            self.assertEqual(rc, 0, stderr)
+            self.assertNotIn("exclude_search_filter", json.loads(stdout))
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--exclude-search", "alpha",
+                 "--check"], td)
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            self.assertEqual(summary["exclude_search_filter"], ["alpha"])
+            self.assertEqual(summary["discussions_total"], 2)
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--check"], td)
+            self.assertEqual(rc, 0, stderr)
+            self.assertNotIn("exclude_search_filter", json.loads(stdout))
+
+    def test_cli_invalid_missing_value_errors(self):
+        data = self._data()
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "input.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            for bad in (["--exclude-search"], ["--exclude-search="],
+                        ["--exclude-search", "--stdout"]):
+                rc, stdout, stderr, _ = self._run(
+                    ["--input-json", str(path), "--stdout"] + bad, td)
+                self.assertEqual(rc, 1, bad)
+                self.assertEqual(stdout, "")
+                self.assertTrue(stderr.splitlines()[0].startswith("error: "))
+                self.assertIn("usage:", stderr)
+
+    def test_function_layer_rejects_invalid_exclude_search(self):
+        data = self._data()
+        for render in (fetch_report.render_report, fetch_report.render_report_text,
+                       fetch_report.render_report_html, fetch_report.render_report_json):
+            for bad in ("alpha", [], [""], [123]):
+                with self.assertRaises(ValueError):
+                    render(data, exclude_search=bad)
+        with self.assertRaises(ValueError):
+            fetch_report.summarize_report(data, "x", exclude_search="alpha")
+
+    def test_unset_byte_identical_all_formats(self):
+        data = self._data()
+        for render in (fetch_report.render_report, fetch_report.render_report_text,
+                       fetch_report.render_report_html, fetch_report.render_report_json):
+            self.assertEqual(render(data), render(data, exclude_search=None))
+        parsed = json.loads(fetch_report.render_report_json(data))
+        self.assertNotIn("exclude_search_filter", parsed)
+        summary = fetch_report.summarize_report(
+            data, fetch_report.render_report(data))
+        self.assertNotIn("exclude_search_filter", summary)
+
+    def test_usage_and_readme_document_exclude_search(self):
+        self.assertIn("--exclude-search TEXT", fetch_report.USAGE)
+        self.assertIn("--exclude-search=TEXT", fetch_report.USAGE)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("--exclude-search TEXT", readme)
+        self.assertIn("--exclude-search=TEXT", readme)
+        self.assertIn("exclude_search_filter", readme)
+
+
 class DedupeDiscussionTests(unittest.TestCase):
     _run = OfflineInputTests._run
 
