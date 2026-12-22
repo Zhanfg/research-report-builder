@@ -348,6 +348,41 @@ def validate_sort_discussions(value):
     return value
 
 
+def validate_dedupe_discussions(value):
+    """Validate the optional exact-duplicate discussion filter flag."""
+    if not isinstance(value, bool):
+        raise ValueError("dedupe_discussions must be a boolean")
+    return value
+
+
+def _dedupe_discussions(discussions, dedupe_discussions):
+    """Drop exact duplicate raw (persona, phase, content) triples.
+
+    Only entries where all three fields are strings participate; entries
+    with a missing or non-string field are always kept. The first exact
+    occurrence is kept and comparison is case-sensitive.
+    """
+    if not dedupe_discussions:
+        return discussions
+    seen = set()
+    deduped = []
+    for d in discussions:
+        persona = d.get("persona")
+        phase = d.get("phase")
+        content = d.get("content")
+        if (
+            isinstance(persona, str)
+            and isinstance(phase, str)
+            and isinstance(content, str)
+        ):
+            key = (persona, phase, content)
+            if key in seen:
+                continue
+            seen.add(key)
+        deduped.append(d)
+    return deduped
+
+
 def _sort_discussions(discussions, sort_discussions):
     """Stable-sort by raw persona/phase; non-string values go last.
 
@@ -457,6 +492,7 @@ def render_report(
     exclude_phase=None,
     sort_discussions=None,
     search=None,
+    dedupe_discussions: bool = False,
 ) -> str:
     """Validate an API payload and render it as report.md text."""
     max_discussions = validate_max_discussions(max_discussions)
@@ -469,15 +505,19 @@ def render_report(
     exclude_phase = validate_filter_values(exclude_phase, "exclude_phase")
     sort_discussions = validate_sort_discussions(sort_discussions)
     search = validate_filter_values(search, "search")
+    dedupe_discussions = validate_dedupe_discussions(dedupe_discussions)
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
-        _filter_discussions(
-            discussions,
-            persona,
-            phase,
-            exclude_persona,
-            exclude_phase,
-            search,
+        _dedupe_discussions(
+            _filter_discussions(
+                discussions,
+                persona,
+                phase,
+                exclude_persona,
+                exclude_phase,
+                search,
+            ),
+            dedupe_discussions,
         ),
         sort_discussions,
     )
@@ -562,6 +602,7 @@ def render_report_text(
     exclude_phase=None,
     sort_discussions=None,
     search=None,
+    dedupe_discussions: bool = False,
 ) -> str:
     """Validate an API payload and render it as plain text."""
     max_discussions = validate_max_discussions(max_discussions)
@@ -574,15 +615,19 @@ def render_report_text(
     exclude_phase = validate_filter_values(exclude_phase, "exclude_phase")
     sort_discussions = validate_sort_discussions(sort_discussions)
     search = validate_filter_values(search, "search")
+    dedupe_discussions = validate_dedupe_discussions(dedupe_discussions)
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
-        _filter_discussions(
-            discussions,
-            persona,
-            phase,
-            exclude_persona,
-            exclude_phase,
-            search,
+        _dedupe_discussions(
+            _filter_discussions(
+                discussions,
+                persona,
+                phase,
+                exclude_persona,
+                exclude_phase,
+                search,
+            ),
+            dedupe_discussions,
         ),
         sort_discussions,
     )
@@ -678,6 +723,7 @@ def render_report_html(
     exclude_phase=None,
     sort_discussions=None,
     search=None,
+    dedupe_discussions: bool = False,
 ) -> str:
     """Validate an API payload and render it as a standalone HTML5 document."""
     max_discussions = validate_max_discussions(max_discussions)
@@ -690,15 +736,19 @@ def render_report_html(
     exclude_phase = validate_filter_values(exclude_phase, "exclude_phase")
     sort_discussions = validate_sort_discussions(sort_discussions)
     search = validate_filter_values(search, "search")
+    dedupe_discussions = validate_dedupe_discussions(dedupe_discussions)
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
-        _filter_discussions(
-            discussions,
-            persona,
-            phase,
-            exclude_persona,
-            exclude_phase,
-            search,
+        _dedupe_discussions(
+            _filter_discussions(
+                discussions,
+                persona,
+                phase,
+                exclude_persona,
+                exclude_phase,
+                search,
+            ),
+            dedupe_discussions,
         ),
         sort_discussions,
     )
@@ -827,6 +877,7 @@ def render_report_json(
     exclude_phase=None,
     sort_discussions=None,
     search=None,
+    dedupe_discussions: bool = False,
 ) -> str:
     """Validate an API payload and render it as a JSON document."""
     max_discussions = validate_max_discussions(max_discussions)
@@ -839,15 +890,19 @@ def render_report_json(
     exclude_phase = validate_filter_values(exclude_phase, "exclude_phase")
     sort_discussions = validate_sort_discussions(sort_discussions)
     search = validate_filter_values(search, "search")
+    dedupe_discussions = validate_dedupe_discussions(dedupe_discussions)
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
-        _filter_discussions(
-            discussions,
-            persona,
-            phase,
-            exclude_persona,
-            exclude_phase,
-            search,
+        _dedupe_discussions(
+            _filter_discussions(
+                discussions,
+                persona,
+                phase,
+                exclude_persona,
+                exclude_phase,
+                search,
+            ),
+            dedupe_discussions,
         ),
         sort_discussions,
     )
@@ -895,6 +950,8 @@ def render_report_json(
         report["sort_discussions"] = sort_discussions
     if search is not None:
         report["search_filter"] = search
+    if dedupe_discussions:
+        report["dedupe_discussions"] = True
     return json.dumps(report, ensure_ascii=False, indent=2)
 
 
@@ -910,6 +967,7 @@ def summarize_report(
     exclude_phase=None,
     sort_discussions=None,
     search=None,
+    dedupe_discussions: bool = False,
 ) -> dict:
     """Machine-readable summary of a successfully rendered report.
 
@@ -927,6 +985,7 @@ def summarize_report(
     exclude_phase = validate_filter_values(exclude_phase, "exclude_phase")
     sort_discussions = validate_sort_discussions(sort_discussions)
     search = validate_filter_values(search, "search")
+    dedupe_discussions = validate_dedupe_discussions(dedupe_discussions)
     discussions = data.get("discussions", []) if isinstance(data, dict) else []
     dict_discussions = (
         [d for d in discussions if isinstance(d, dict)]
@@ -934,13 +993,16 @@ def summarize_report(
         else []
     )
     filtered = _sort_discussions(
-        _filter_discussions(
-            dict_discussions,
-            persona,
-            phase,
-            exclude_persona,
-            exclude_phase,
-            search,
+        _dedupe_discussions(
+            _filter_discussions(
+                dict_discussions,
+                persona,
+                phase,
+                exclude_persona,
+                exclude_phase,
+                search,
+            ),
+            dedupe_discussions,
         ),
         sort_discussions,
     )
@@ -966,6 +1028,8 @@ def summarize_report(
         summary["sort_discussions"] = sort_discussions
     if search is not None:
         summary["search_filter"] = search
+    if dedupe_discussions:
+        summary["dedupe_discussions"] = True
     return summary
 
 
@@ -1066,6 +1130,12 @@ options:
                        non-string fields never match; also accepts
                        --search=TEXT); applied with the other filters
                        before --max-discussions
+  --dedupe-discussions drop exact duplicate discussions by raw
+                       (persona, phase, content) strings, keeping the
+                       first occurrence (case-sensitive; entries with a
+                       missing or non-string field are never deduped);
+                       applied after filters and before --sort-discussions
+                       and --max-discussions
   --stdout             write the rendered output to stdout instead of
                        creating report.md, report.html, report.txt, or
                        report.json
@@ -1101,6 +1171,7 @@ def _parse_args(args):
     exclude_phase_filter = []
     sort_discussions = None
     search_filter = []
+    dedupe_discussions = False
     i = 0
     while i < len(args):
         arg = args[i]
@@ -1308,6 +1379,15 @@ def _parse_args(args):
                 raise ValueError("--search requires a value")
             search_filter.append(value)
             i += 1
+        elif arg == "--dedupe-discussions":
+            if dedupe_discussions:
+                raise ValueError(
+                    "--dedupe-discussions specified more than once"
+                )
+            dedupe_discussions = True
+            i += 1
+        elif arg.startswith("--dedupe-discussions="):
+            raise ValueError("--dedupe-discussions does not take a value")
         elif arg == "--output":
             if i + 1 >= len(args) or not args[i + 1] or args[i + 1].startswith("--"):
                 raise ValueError("--output requires a path")
@@ -1371,6 +1451,7 @@ def _parse_args(args):
         exclude_phase_filter or None,
         sort_discussions,
         search_filter or None,
+        dedupe_discussions,
     )
 
 
@@ -1394,6 +1475,7 @@ def main(argv=None) -> int:
             requested_exclude_phase,
             requested_sort_discussions,
             requested_search,
+            requested_dedupe_discussions,
         ) = _parse_args(args)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -1448,6 +1530,7 @@ def main(argv=None) -> int:
                 exclude_phase=requested_exclude_phase,
                 sort_discussions=requested_sort_discussions,
                 search=requested_search,
+                dedupe_discussions=requested_dedupe_discussions,
             )
         elif fmt == "txt":
             report = render_report_text(
@@ -1461,6 +1544,7 @@ def main(argv=None) -> int:
                 exclude_phase=requested_exclude_phase,
                 sort_discussions=requested_sort_discussions,
                 search=requested_search,
+                dedupe_discussions=requested_dedupe_discussions,
             )
         elif fmt == "json":
             report = render_report_json(
@@ -1473,6 +1557,7 @@ def main(argv=None) -> int:
                 exclude_phase=requested_exclude_phase,
                 sort_discussions=requested_sort_discussions,
                 search=requested_search,
+                dedupe_discussions=requested_dedupe_discussions,
             )
         else:
             report = render_report(
@@ -1486,6 +1571,7 @@ def main(argv=None) -> int:
                 exclude_phase=requested_exclude_phase,
                 sort_discussions=requested_sort_discussions,
                 search=requested_search,
+                dedupe_discussions=requested_dedupe_discussions,
             )
         if check:
             summary = summarize_report(
@@ -1500,6 +1586,7 @@ def main(argv=None) -> int:
                 exclude_phase=requested_exclude_phase,
                 sort_discussions=requested_sort_discussions,
                 search=requested_search,
+                dedupe_discussions=requested_dedupe_discussions,
             )
             print(json.dumps(summary, sort_keys=True))
         elif to_stdout:
