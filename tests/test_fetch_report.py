@@ -3713,5 +3713,281 @@ class SearchDiscussionTests(unittest.TestCase):
         self.assertIn("search_filter", readme)
 
 
+class DedupeDiscussionTests(unittest.TestCase):
+    _run = OfflineInputTests._run
+
+    def _data(self):
+        return {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {"persona": "xulan", "phase": "blind", "content": "dup"},
+                {"persona": "chengli", "phase": "blind", "content": "dup"},
+                {"persona": "xulan", "phase": "blind", "content": "dup"},
+                {"persona": "xulan", "phase": "collision", "content": "c2"},
+                {"persona": "xulan", "phase": "blind", "content": "DUP"},
+            ],
+        }
+
+    def _contents(self, parsed):
+        return [d["content"] for d in parsed["discussions"]]
+
+    def test_exact_duplicates_removed_keeping_first(self):
+        data = self._data()
+        parsed = json.loads(
+            fetch_report.render_report_json(data, dedupe_discussions=True)
+        )
+        self.assertEqual(
+            [(d["persona"], d["phase"], d["content"])
+             for d in parsed["discussions"]],
+            [
+                ("许岚（探索者 EXPLORER）", "独立 memo", "dup"),
+                ("程砺（哨兵 SENTINEL）", "独立 memo", "dup"),
+                ("许岚（探索者 EXPLORER）", "交换后更新", "c2"),
+                ("许岚（探索者 EXPLORER）", "独立 memo", "DUP"),
+            ],
+        )
+        self.assertEqual(parsed["discussions_total"], 4)
+        self.assertEqual(parsed["discussions_rendered"], 4)
+        self.assertTrue(parsed["dedupe_discussions"])
+
+    def test_same_content_different_persona_and_case_differences_kept(self):
+        data = {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {"persona": "xulan", "phase": "blind", "content": "same"},
+                {"persona": "chengli", "phase": "blind", "content": "same"},
+                {"persona": "Xulan", "phase": "blind", "content": "same"},
+                {"persona": "xulan", "phase": "Blind", "content": "same"},
+                {"persona": "xulan", "phase": "blind", "content": "Same"},
+            ],
+        }
+        parsed = json.loads(
+            fetch_report.render_report_json(data, dedupe_discussions=True)
+        )
+        self.assertEqual(parsed["discussions_total"], 5)
+        self.assertEqual(parsed["discussions_rendered"], 5)
+
+    def test_missing_or_non_string_fields_never_deduped(self):
+        data = {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {"phase": "blind", "content": "no-persona"},
+                {"phase": "blind", "content": "no-persona"},
+                {"persona": None, "phase": "blind", "content": "null-persona"},
+                {"persona": None, "phase": "blind", "content": "null-persona"},
+                {"persona": 123, "phase": "blind", "content": "int-persona"},
+                {"persona": 123, "phase": "blind", "content": "int-persona"},
+                {"persona": "xulan", "phase": 456, "content": "int-phase"},
+                {"persona": "xulan", "phase": 456, "content": "int-phase"},
+                {"persona": "xulan", "phase": "blind", "content": None},
+                {"persona": "xulan", "phase": "blind", "content": None},
+                {"persona": "xulan", "phase": "blind", "content": 789},
+                {"persona": "xulan", "phase": "blind", "content": 789},
+                {"persona": "xulan", "phase": "blind"},
+                {"persona": "xulan", "phase": "blind"},
+                {"persona": "xulan", "phase": "blind", "content": "ok"},
+                {"persona": "xulan", "phase": "blind", "content": "ok"},
+            ],
+        }
+        parsed = json.loads(
+            fetch_report.render_report_json(data, dedupe_discussions=True)
+        )
+        self.assertEqual(parsed["discussions_total"], 15)
+        self.assertEqual(parsed["discussions_rendered"], 15)
+
+    def test_dedupe_before_sort_and_truncation_all_formats_and_counts(self):
+        data = {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {"persona": "z", "phase": "blind", "content": "dup"},
+                {"persona": "z", "phase": "blind", "content": "dup"},
+                {"persona": "z", "phase": "blind", "content": "dup"},
+                {"persona": "a", "phase": "blind", "content": "uniq"},
+                {"persona": "b", "phase": "blind", "content": "tail"},
+            ],
+        }
+        # Deduped set is 3 entries; cap 2 leaves one deduped-but-truncated.
+        parsed = json.loads(fetch_report.render_report_json(
+            data,
+            sort_discussions="persona",
+            max_discussions=2,
+            dedupe_discussions=True,
+        ))
+        self.assertEqual(self._contents(parsed), ["uniq", "tail"])
+        self.assertEqual(parsed["discussions_total"], 3)
+        self.assertEqual(parsed["discussions_rendered"], 2)
+
+        for render in (
+            fetch_report.render_report,
+            fetch_report.render_report_text,
+            fetch_report.render_report_html,
+        ):
+            out = render(
+                data,
+                sort_discussions="persona",
+                max_discussions=2,
+                dedupe_discussions=True,
+            )
+            self.assertIn("uniq", out)
+            self.assertIn("tail", out)
+            self.assertNotIn("dup", out)
+            self.assertIn("另有 1 条记录未渲染", out)
+
+        summary = fetch_report.summarize_report(
+            data,
+            fetch_report.render_report(
+                data, dedupe_discussions=True, max_discussions=2
+            ),
+            dedupe_discussions=True,
+            max_discussions=2,
+        )
+        self.assertEqual(summary["discussions_total"], 3)
+        self.assertEqual(summary["discussions_rendered"], 2)
+        self.assertTrue(summary["dedupe_discussions"])
+
+    def test_duplicate_beyond_cap_does_not_consume_slot(self):
+        data = {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {"persona": "x", "phase": "blind", "content": "first"},
+                {"persona": "y", "phase": "blind", "content": "second"},
+                {"persona": "x", "phase": "blind", "content": "first"},
+            ],
+        }
+        parsed = json.loads(fetch_report.render_report_json(
+            data, max_discussions=2, dedupe_discussions=True
+        ))
+        self.assertEqual(self._contents(parsed), ["first", "second"])
+        self.assertEqual(parsed["discussions_total"], 2)
+        self.assertEqual(parsed["discussions_rendered"], 2)
+        md = fetch_report.render_report(
+            data, max_discussions=2, dedupe_discussions=True
+        )
+        self.assertNotIn("未渲染", md)
+
+    def test_dedupe_combines_with_search_filter(self):
+        data = {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {"persona": "xulan", "phase": "blind", "content": "Alpha memo"},
+                {"persona": "xulan", "phase": "blind", "content": "Alpha memo"},
+                {"persona": "chengli", "phase": "blind", "content": "alpha memo"},
+                {"persona": "xulan", "phase": "blind", "content": "beta"},
+            ],
+        }
+        parsed = json.loads(fetch_report.render_report_json(
+            data, search=["alpha"], dedupe_discussions=True
+        ))
+        self.assertEqual(self._contents(parsed), ["Alpha memo", "alpha memo"])
+        self.assertEqual(parsed["discussions_total"], 2)
+        self.assertEqual(parsed["search_filter"], ["alpha"])
+        self.assertTrue(parsed["dedupe_discussions"])
+
+    def test_cli_json_and_check_echo_only_when_set(self):
+        data = self._data()
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "input.json"
+            path.write_text(
+                json.dumps(data, ensure_ascii=False), encoding="utf-8"
+            )
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--format=json",
+                 "--dedupe-discussions", "--stdout"],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            parsed = json.loads(stdout)
+            self.assertTrue(parsed["dedupe_discussions"])
+            self.assertEqual(parsed["discussions_total"], 4)
+            self.assertEqual(parsed["discussions_rendered"], 4)
+
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--format=json", "--stdout"], td
+            )
+            self.assertEqual(rc, 0, stderr)
+            self.assertNotIn("dedupe_discussions", json.loads(stdout))
+
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--check",
+                 "--dedupe-discussions"], td
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            self.assertTrue(summary["dedupe_discussions"])
+            self.assertEqual(summary["discussions_total"], 4)
+
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--check"], td
+            )
+            self.assertEqual(rc, 0, stderr)
+            self.assertNotIn("dedupe_discussions", json.loads(stdout))
+
+    def test_cli_rejects_duplicate_and_value_forms(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "input.json"
+            path.write_text(json.dumps(self._data()), encoding="utf-8")
+            for bad in (
+                ["--dedupe-discussions", "--dedupe-discussions"],
+                ["--dedupe-discussions=true"],
+                ["--dedupe-discussions="],
+            ):
+                with self.subTest(bad=bad):
+                    rc, stdout, stderr, _ = self._run(
+                        ["--input-json", str(path), "--stdout"] + bad, td
+                    )
+                    self.assertEqual(rc, 1)
+                    self.assertEqual(stdout, "")
+                    self.assertTrue(
+                        stderr.splitlines()[0].startswith("error: ")
+                    )
+                    self.assertIn("usage:", stderr)
+                    self.assertFalse((Path(td) / "report.md").exists())
+
+    def test_unset_and_false_are_byte_identical_to_default(self):
+        data = self._data()
+        for render in (
+            fetch_report.render_report,
+            fetch_report.render_report_text,
+            fetch_report.render_report_html,
+            fetch_report.render_report_json,
+        ):
+            default = render(data)
+            self.assertEqual(default, render(data, dedupe_discussions=False))
+        parsed = json.loads(fetch_report.render_report_json(data))
+        self.assertNotIn("dedupe_discussions", parsed)
+        summary = fetch_report.summarize_report(
+            data, fetch_report.render_report(data)
+        )
+        self.assertNotIn("dedupe_discussions", summary)
+
+    def test_function_layer_rejects_invalid_dedupe_flag(self):
+        data = self._data()
+        for render in (
+            fetch_report.render_report,
+            fetch_report.render_report_text,
+            fetch_report.render_report_html,
+            fetch_report.render_report_json,
+        ):
+            for bad in ("true", 1, None):
+                with self.assertRaises(ValueError):
+                    render(data, dedupe_discussions=bad)
+        with self.assertRaises(ValueError):
+            fetch_report.summarize_report(
+                data, "x", dedupe_discussions="true"
+            )
+
+    def test_usage_and_readme_document_dedupe(self):
+        self.assertIn("--dedupe-discussions", fetch_report.USAGE)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("--dedupe-discussions", readme)
+        self.assertIn("dedupe_discussions", readme)
+
+
 if __name__ == "__main__":
     unittest.main()
