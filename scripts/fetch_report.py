@@ -40,6 +40,7 @@ MAX_DISCUSSION_CHARS = 20000
 MAX_NOTES_CHARS = 20000
 MAX_BODY_CHARS = 20000
 MAX_BODY_CHARS_LIMIT = 100000
+MAX_CONTENT_LENGTH_LIMIT = 100000
 TRUNCATION_MARKER = "…（已截断）"
 
 _WHITESPACE_CONTROL_RE = re.compile(r"[\s\x00-\x1f\x7f-\x9f]+")
@@ -333,6 +334,44 @@ def validate_max_body_chars(value) -> int:
     return value
 
 
+def validate_min_content_length(value):
+    """Validate an optional minimum content length of 0..100000 inclusive."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(
+            "min_content_length must be an integer between 0 and 100000"
+        )
+    if value < 0 or value > MAX_CONTENT_LENGTH_LIMIT:
+        raise ValueError("min_content_length must be between 0 and 100000")
+    return value
+
+
+def validate_max_content_length(value):
+    """Validate an optional maximum content length of 0..100000 inclusive."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(
+            "max_content_length must be an integer between 0 and 100000"
+        )
+    if value < 0 or value > MAX_CONTENT_LENGTH_LIMIT:
+        raise ValueError("max_content_length must be between 0 and 100000")
+    return value
+
+
+def validate_content_length_bounds(min_content_length, max_content_length):
+    """Reject a minimum content length greater than a maximum one."""
+    if (
+        min_content_length is not None
+        and max_content_length is not None
+        and min_content_length > max_content_length
+    ):
+        raise ValueError(
+            "min_content_length must not exceed max_content_length"
+        )
+
+
 def validate_filter_values(value, name: str):
     """Validate an optional exact-match filter list of non-empty strings."""
     if value is None:
@@ -441,6 +480,8 @@ def _filter_discussions(
     exclude_phase=None,
     search=None,
     exclude_search=None,
+    min_content_length=None,
+    max_content_length=None,
 ):
     """Return discussions matching exact raw persona/phase values.
 
@@ -448,6 +489,8 @@ def _filter_discussions(
     excludes are applied after includes, with multiple values in one
     dimension OR-ed and dimensions AND-ed. Non-string raw values never
     match an include filter and are never excluded by an exclude filter.
+    Content-length bounds are inclusive and exclude missing or non-string
+    content when either bound is set.
     """
     if (
         persona is None
@@ -456,6 +499,8 @@ def _filter_discussions(
         and exclude_phase is None
         and search is None
         and exclude_search is None
+        and min_content_length is None
+        and max_content_length is None
     ):
         return discussions
     persona_values = set(persona) if persona is not None else None
@@ -527,6 +572,21 @@ def _filter_discussions(
                 for haystack in haystacks
             ):
                 continue
+        if min_content_length is not None or max_content_length is not None:
+            raw_content = d.get("content")
+            if not isinstance(raw_content, str):
+                continue
+            content_length = len(raw_content)
+            if (
+                min_content_length is not None
+                and content_length < min_content_length
+            ):
+                continue
+            if (
+                max_content_length is not None
+                and content_length > max_content_length
+            ):
+                continue
         filtered.append(d)
     return filtered
 
@@ -546,6 +606,8 @@ def render_report(
     dedupe_discussions: bool = False,
     reverse_discussions: bool = False,
     discussion_offset=None,
+    min_content_length=None,
+    max_content_length=None,
 ) -> str:
     """Validate an API payload and render it as report.md text."""
     max_discussions = validate_max_discussions(max_discussions)
@@ -565,6 +627,9 @@ def render_report(
     reverse_discussions = validate_reverse_discussions(reverse_discussions)
     offset_provided = discussion_offset is not None
     discussion_offset = validate_discussion_offset(discussion_offset)
+    min_content_length = validate_min_content_length(min_content_length)
+    max_content_length = validate_max_content_length(max_content_length)
+    validate_content_length_bounds(min_content_length, max_content_length)
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _dedupe_discussions(
@@ -576,6 +641,8 @@ def render_report(
                 exclude_phase,
                 search,
                 exclude_search,
+                min_content_length,
+                max_content_length,
             ),
             dedupe_discussions,
         ),
@@ -667,6 +734,8 @@ def render_report_text(
     dedupe_discussions: bool = False,
     reverse_discussions: bool = False,
     discussion_offset=None,
+    min_content_length=None,
+    max_content_length=None,
 ) -> str:
     """Validate an API payload and render it as plain text."""
     max_discussions = validate_max_discussions(max_discussions)
@@ -686,6 +755,9 @@ def render_report_text(
     reverse_discussions = validate_reverse_discussions(reverse_discussions)
     offset_provided = discussion_offset is not None
     discussion_offset = validate_discussion_offset(discussion_offset)
+    min_content_length = validate_min_content_length(min_content_length)
+    max_content_length = validate_max_content_length(max_content_length)
+    validate_content_length_bounds(min_content_length, max_content_length)
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _dedupe_discussions(
@@ -697,6 +769,8 @@ def render_report_text(
                 exclude_phase,
                 search,
                 exclude_search,
+                min_content_length,
+                max_content_length,
             ),
             dedupe_discussions,
         ),
@@ -799,6 +873,8 @@ def render_report_html(
     dedupe_discussions: bool = False,
     reverse_discussions: bool = False,
     discussion_offset=None,
+    min_content_length=None,
+    max_content_length=None,
 ) -> str:
     """Validate an API payload and render it as a standalone HTML5 document."""
     max_discussions = validate_max_discussions(max_discussions)
@@ -818,6 +894,9 @@ def render_report_html(
     reverse_discussions = validate_reverse_discussions(reverse_discussions)
     offset_provided = discussion_offset is not None
     discussion_offset = validate_discussion_offset(discussion_offset)
+    min_content_length = validate_min_content_length(min_content_length)
+    max_content_length = validate_max_content_length(max_content_length)
+    validate_content_length_bounds(min_content_length, max_content_length)
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _dedupe_discussions(
@@ -829,6 +908,8 @@ def render_report_html(
                 exclude_phase,
                 search,
                 exclude_search,
+                min_content_length,
+                max_content_length,
             ),
             dedupe_discussions,
         ),
@@ -964,6 +1045,8 @@ def render_report_json(
     dedupe_discussions: bool = False,
     reverse_discussions: bool = False,
     discussion_offset=None,
+    min_content_length=None,
+    max_content_length=None,
 ) -> str:
     """Validate an API payload and render it as a JSON document."""
     max_discussions = validate_max_discussions(max_discussions)
@@ -983,6 +1066,11 @@ def render_report_json(
     reverse_discussions = validate_reverse_discussions(reverse_discussions)
     offset_provided = discussion_offset is not None
     discussion_offset = validate_discussion_offset(discussion_offset)
+    min_content_provided = min_content_length is not None
+    max_content_provided = max_content_length is not None
+    min_content_length = validate_min_content_length(min_content_length)
+    max_content_length = validate_max_content_length(max_content_length)
+    validate_content_length_bounds(min_content_length, max_content_length)
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _dedupe_discussions(
@@ -994,6 +1082,8 @@ def render_report_json(
                 exclude_phase,
                 search,
                 exclude_search,
+                min_content_length,
+                max_content_length,
             ),
             dedupe_discussions,
         ),
@@ -1052,6 +1142,10 @@ def render_report_json(
         report["reverse_discussions"] = True
     if offset_provided:
         report["discussion_offset"] = discussion_offset
+    if min_content_provided:
+        report["min_content_length"] = min_content_length
+    if max_content_provided:
+        report["max_content_length"] = max_content_length
     return json.dumps(report, ensure_ascii=False, indent=2)
 
 
@@ -1071,6 +1165,8 @@ def summarize_report(
     dedupe_discussions: bool = False,
     reverse_discussions: bool = False,
     discussion_offset=None,
+    min_content_length=None,
+    max_content_length=None,
 ) -> dict:
     """Machine-readable summary of a successfully rendered report.
 
@@ -1095,6 +1191,11 @@ def summarize_report(
     reverse_discussions = validate_reverse_discussions(reverse_discussions)
     offset_provided = discussion_offset is not None
     discussion_offset = validate_discussion_offset(discussion_offset)
+    min_content_provided = min_content_length is not None
+    max_content_provided = max_content_length is not None
+    min_content_length = validate_min_content_length(min_content_length)
+    max_content_length = validate_max_content_length(max_content_length)
+    validate_content_length_bounds(min_content_length, max_content_length)
     discussions = data.get("discussions", []) if isinstance(data, dict) else []
     dict_discussions = (
         [d for d in discussions if isinstance(d, dict)]
@@ -1111,6 +1212,8 @@ def summarize_report(
                 exclude_phase,
                 search,
                 exclude_search,
+                min_content_length,
+                max_content_length,
             ),
             dedupe_discussions,
         ),
@@ -1148,6 +1251,10 @@ def summarize_report(
         summary["reverse_discussions"] = True
     if offset_provided:
         summary["discussion_offset"] = discussion_offset
+    if min_content_provided:
+        summary["min_content_length"] = min_content_length
+    if max_content_provided:
+        summary["max_content_length"] = max_content_length
     return summary
 
 
@@ -1271,6 +1378,24 @@ options:
                        dedupe, sorting and reversal, before --max-discussions
                        truncation (0-10000, default 0; also accepts
                        --discussion-offset=N)
+  --min-content-length N
+                       only render discussions whose raw content string
+                       length is at least N (0-100000 inclusive, combined
+                       with --max-content-length; missing or non-string
+                       content never matches when set; raw length without
+                       whitespace folding or --max-body-chars truncation;
+                       applied with filters before dedupe, sorting, offset
+                       and --max-discussions; also accepts
+                       --min-content-length=N)
+  --max-content-length N
+                       only render discussions whose raw content string
+                       length is at most N (0-100000 inclusive, combined
+                       with --min-content-length; missing or non-string
+                       content never matches when set; raw length without
+                       whitespace folding or --max-body-chars truncation;
+                       applied with filters before dedupe, sorting, offset
+                       and --max-discussions; also accepts
+                       --max-content-length=N)
   --stdout             write the rendered output to stdout instead of
                        creating report.md, report.html, report.txt, or
                        report.json
@@ -1310,6 +1435,8 @@ def _parse_args(args):
     dedupe_discussions = False
     reverse_discussions = False
     discussion_offset = None
+    min_content_length = None
+    max_content_length = None
     i = 0
     while i < len(args):
         arg = args[i]
@@ -1588,6 +1715,82 @@ def _parse_args(args):
                     "--discussion-offset must be an integer between 0 and 10000"
                 ) from exc
             i += 1
+        elif arg == "--min-content-length":
+            if i + 1 >= len(args) or not args[i + 1] or args[i + 1].startswith("--"):
+                raise ValueError("--min-content-length requires a value")
+            if min_content_length is not None:
+                raise ValueError(
+                    "--min-content-length specified more than once"
+                )
+            raw = args[i + 1]
+            if not re.fullmatch(r"-?[0-9]+", raw):
+                raise ValueError(
+                    "--min-content-length must be an integer between 0 and 100000"
+                )
+            try:
+                min_content_length = validate_min_content_length(int(raw))
+            except ValueError as exc:
+                raise ValueError(
+                    "--min-content-length must be an integer between 0 and 100000"
+                ) from exc
+            i += 2
+        elif arg.startswith("--min-content-length="):
+            if min_content_length is not None:
+                raise ValueError(
+                    "--min-content-length specified more than once"
+                )
+            raw = arg.split("=", 1)[1]
+            if not raw:
+                raise ValueError("--min-content-length requires a value")
+            if not re.fullmatch(r"-?[0-9]+", raw):
+                raise ValueError(
+                    "--min-content-length must be an integer between 0 and 100000"
+                )
+            try:
+                min_content_length = validate_min_content_length(int(raw))
+            except ValueError as exc:
+                raise ValueError(
+                    "--min-content-length must be an integer between 0 and 100000"
+                ) from exc
+            i += 1
+        elif arg == "--max-content-length":
+            if i + 1 >= len(args) or not args[i + 1] or args[i + 1].startswith("--"):
+                raise ValueError("--max-content-length requires a value")
+            if max_content_length is not None:
+                raise ValueError(
+                    "--max-content-length specified more than once"
+                )
+            raw = args[i + 1]
+            if not re.fullmatch(r"-?[0-9]+", raw):
+                raise ValueError(
+                    "--max-content-length must be an integer between 0 and 100000"
+                )
+            try:
+                max_content_length = validate_max_content_length(int(raw))
+            except ValueError as exc:
+                raise ValueError(
+                    "--max-content-length must be an integer between 0 and 100000"
+                ) from exc
+            i += 2
+        elif arg.startswith("--max-content-length="):
+            if max_content_length is not None:
+                raise ValueError(
+                    "--max-content-length specified more than once"
+                )
+            raw = arg.split("=", 1)[1]
+            if not raw:
+                raise ValueError("--max-content-length requires a value")
+            if not re.fullmatch(r"-?[0-9]+", raw):
+                raise ValueError(
+                    "--max-content-length must be an integer between 0 and 100000"
+                )
+            try:
+                max_content_length = validate_max_content_length(int(raw))
+            except ValueError as exc:
+                raise ValueError(
+                    "--max-content-length must be an integer between 0 and 100000"
+                ) from exc
+            i += 1
         elif arg == "--output":
             if i + 1 >= len(args) or not args[i + 1] or args[i + 1].startswith("--"):
                 raise ValueError("--output requires a path")
@@ -1634,6 +1837,14 @@ def _parse_args(args):
         raise ValueError("--format must be md, html, txt, or json")
     if fmt == "json" and toc:
         raise ValueError("--toc cannot be combined with --format json")
+    if (
+        min_content_length is not None
+        and max_content_length is not None
+        and min_content_length > max_content_length
+    ):
+        raise ValueError(
+            "--min-content-length must not exceed --max-content-length"
+        )
     return (
         input_json,
         positionals,
@@ -1655,6 +1866,8 @@ def _parse_args(args):
         dedupe_discussions,
         reverse_discussions,
         discussion_offset,
+        min_content_length,
+        max_content_length,
     )
 
 
@@ -1682,6 +1895,8 @@ def main(argv=None) -> int:
             requested_dedupe_discussions,
             requested_reverse_discussions,
             requested_discussion_offset,
+            requested_min_content_length,
+            requested_max_content_length,
         ) = _parse_args(args)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -1740,6 +1955,8 @@ def main(argv=None) -> int:
                 dedupe_discussions=requested_dedupe_discussions,
                 reverse_discussions=requested_reverse_discussions,
                 discussion_offset=requested_discussion_offset,
+                min_content_length=requested_min_content_length,
+                max_content_length=requested_max_content_length,
             )
         elif fmt == "txt":
             report = render_report_text(
@@ -1757,6 +1974,8 @@ def main(argv=None) -> int:
                 dedupe_discussions=requested_dedupe_discussions,
                 reverse_discussions=requested_reverse_discussions,
                 discussion_offset=requested_discussion_offset,
+                min_content_length=requested_min_content_length,
+                max_content_length=requested_max_content_length,
             )
         elif fmt == "json":
             report = render_report_json(
@@ -1773,6 +1992,8 @@ def main(argv=None) -> int:
                 dedupe_discussions=requested_dedupe_discussions,
                 reverse_discussions=requested_reverse_discussions,
                 discussion_offset=requested_discussion_offset,
+                min_content_length=requested_min_content_length,
+                max_content_length=requested_max_content_length,
             )
         else:
             report = render_report(
@@ -1790,6 +2011,8 @@ def main(argv=None) -> int:
                 dedupe_discussions=requested_dedupe_discussions,
                 reverse_discussions=requested_reverse_discussions,
                 discussion_offset=requested_discussion_offset,
+                min_content_length=requested_min_content_length,
+                max_content_length=requested_max_content_length,
             )
         if check:
             summary = summarize_report(
@@ -1808,6 +2031,8 @@ def main(argv=None) -> int:
                 dedupe_discussions=requested_dedupe_discussions,
                 reverse_discussions=requested_reverse_discussions,
                 discussion_offset=requested_discussion_offset,
+                min_content_length=requested_min_content_length,
+                max_content_length=requested_max_content_length,
             )
             print(json.dumps(summary, sort_keys=True))
         elif to_stdout:
