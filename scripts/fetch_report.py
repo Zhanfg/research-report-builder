@@ -387,7 +387,13 @@ def validate_filter_values(value, name: str):
     return values
 
 
-SORT_DISCUSSIONS_VALUES = ("original", "persona", "phase", "content-length")
+SORT_DISCUSSIONS_VALUES = (
+    "original",
+    "persona",
+    "phase",
+    "content-length",
+    "persona-length",
+)
 
 
 def validate_sort_discussions(value):
@@ -396,7 +402,7 @@ def validate_sort_discussions(value):
         return None
     if value not in SORT_DISCUSSIONS_VALUES:
         raise ValueError(
-            "sort_discussions must be original, persona, phase, or content-length"
+            "sort_discussions must be original, persona, phase, content-length, or persona-length"
         )
     return value
 
@@ -451,23 +457,28 @@ def _dedupe_discussions(discussions, dedupe_discussions):
 
 
 def _sort_discussions(discussions, sort_discussions):
-    """Stable-sort by raw persona/phase or content length; non-strings last.
+    """Stable-sort by raw persona/phase or content/persona length; non-strings last.
 
-    "original" (and None) keeps the existing order. "content-length" sorts
-    by ascending length of the raw content string. Sorting is stable, so
-    equal keys and non-string entries keep their relative order.
+    "original" (and None) keeps the existing order. "content-length" and
+    "persona-length" sort by ascending length of the raw content or persona
+    string respectively. Sorting is stable, so equal keys and non-string
+    entries keep their relative order.
     """
     if sort_discussions in (None, "original"):
         return discussions
     key = sort_discussions
+    field = {"content-length": "content", "persona-length": "persona"}.get(
+        key, key
+    )
+    length_sort = key in ("content-length", "persona-length")
 
     def sort_key(d):
-        raw = d.get("content" if key == "content-length" else key)
+        raw = d.get(field)
         if isinstance(raw, str):
-            if key == "content-length":
+            if length_sort:
                 return (0, len(raw))
             return (0, raw)
-        return (1, 0 if key == "content-length" else "")
+        return (1, 0 if length_sort else "")
 
     return sorted(discussions, key=sort_key)
 
@@ -1343,11 +1354,12 @@ options:
                        --exclude-phase=VALUE); applied after include
                        filters and before --max-discussions
   --sort-discussions VALUE
-                       order discussions by raw persona, raw phase, or
-                       content length (original, persona, phase, or
-                       content-length; stable, non-string values last;
-                       applied after filters and before --max-discussions;
-                       also accepts --sort-discussions=VALUE)
+                       order discussions by raw persona, raw phase,
+                       content length, or persona length (original,
+                       persona, phase, content-length, or persona-length;
+                       stable, non-string values last; applied after
+                       filters and before --max-discussions; also accepts
+                       --sort-discussions=VALUE)
   --search TEXT        only render discussions where TEXT occurs
                        (case-insensitive substring) in the raw persona,
                        phase, or content (repeatable; multiple terms are
@@ -1613,7 +1625,7 @@ def _parse_args(args):
                 raise ValueError("--sort-discussions specified more than once")
             if args[i + 1] not in SORT_DISCUSSIONS_VALUES:
                 raise ValueError(
-                    "--sort-discussions must be original, persona, phase, or content-length"
+                    "--sort-discussions must be original, persona, phase, content-length, or persona-length"
                 )
             sort_discussions = args[i + 1]
             i += 2
@@ -1625,7 +1637,7 @@ def _parse_args(args):
                 raise ValueError("--sort-discussions requires a value")
             if value not in SORT_DISCUSSIONS_VALUES:
                 raise ValueError(
-                    "--sort-discussions must be original, persona, phase, or content-length"
+                    "--sort-discussions must be original, persona, phase, content-length, or persona-length"
                 )
             sort_discussions = value
             i += 1
