@@ -35,6 +35,7 @@ MAX_INPUT_BYTES = 8 * 1024 * 1024
 READ_CHUNK_SIZE = 64 * 1024
 MAX_DISCUSSIONS = 50
 MAX_DISCUSSIONS_LIMIT = 200
+MAX_DISCUSSION_OFFSET_LIMIT = 10000
 MAX_DISCUSSION_CHARS = 20000
 MAX_NOTES_CHARS = 20000
 MAX_BODY_CHARS = 20000
@@ -308,6 +309,19 @@ def validate_max_discussions(value) -> int:
     return value
 
 
+def validate_discussion_offset(value) -> int:
+    """Validate a discussion offset of 0..10000 inclusive; None means 0."""
+    if value is None:
+        return 0
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(
+            "discussion_offset must be an integer between 0 and 10000"
+        )
+    if value < 0 or value > MAX_DISCUSSION_OFFSET_LIMIT:
+        raise ValueError("discussion_offset must be between 0 and 10000")
+    return value
+
+
 def validate_max_body_chars(value) -> int:
     """Validate a body character limit of 0..100000 inclusive."""
     if isinstance(value, bool) or not isinstance(value, int):
@@ -528,6 +542,7 @@ def render_report(
     exclude_search=None,
     dedupe_discussions: bool = False,
     reverse_discussions: bool = False,
+    discussion_offset=None,
 ) -> str:
     """Validate an API payload and render it as report.md text."""
     max_discussions = validate_max_discussions(max_discussions)
@@ -545,6 +560,8 @@ def render_report(
     )
     dedupe_discussions = validate_dedupe_discussions(dedupe_discussions)
     reverse_discussions = validate_reverse_discussions(reverse_discussions)
+    offset_provided = discussion_offset is not None
+    discussion_offset = validate_discussion_offset(discussion_offset)
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _dedupe_discussions(
@@ -572,7 +589,7 @@ def render_report(
 
     rendered_discussions = []
     if discussions:
-        for d in discussions[:max_discussions]:
+        for d in discussions[discussion_offset:][:max_discussions]:
             p_md, p_plain, ph_md, ph_plain = _discussion_heading_parts(d)
             content = clip_body_text(d.get("content", ""), max_body_chars)
             rendered_discussions.append(
@@ -620,7 +637,7 @@ def render_report(
                 esc_md(content) or "（无内容）",
                 "",
             ]
-        remaining = len(discussions) - max_discussions
+        remaining = len(discussions) - len(rendered_discussions)
         if remaining > 0:
             lines += [f"（另有 {remaining} 条记录未渲染）", ""]
 
@@ -646,6 +663,7 @@ def render_report_text(
     exclude_search=None,
     dedupe_discussions: bool = False,
     reverse_discussions: bool = False,
+    discussion_offset=None,
 ) -> str:
     """Validate an API payload and render it as plain text."""
     max_discussions = validate_max_discussions(max_discussions)
@@ -663,6 +681,8 @@ def render_report_text(
     )
     dedupe_discussions = validate_dedupe_discussions(dedupe_discussions)
     reverse_discussions = validate_reverse_discussions(reverse_discussions)
+    offset_provided = discussion_offset is not None
+    discussion_offset = validate_discussion_offset(discussion_offset)
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _dedupe_discussions(
@@ -689,7 +709,7 @@ def render_report_text(
 
     rendered_discussions = []
     if discussions:
-        for d in discussions[:max_discussions]:
+        for d in discussions[discussion_offset:][:max_discussions]:
             _, p_plain, _, ph_plain = _discussion_heading_parts(d)
             content = clip_body_text(d.get("content", ""), max_body_chars)
             rendered_discussions.append(
@@ -733,7 +753,7 @@ def render_report_text(
                 content or "（无内容）",
                 "",
             ]
-        remaining = len(discussions) - max_discussions
+        remaining = len(discussions) - len(rendered_discussions)
         if remaining > 0:
             lines += [f"（另有 {remaining} 条记录未渲染）", ""]
 
@@ -775,6 +795,7 @@ def render_report_html(
     exclude_search=None,
     dedupe_discussions: bool = False,
     reverse_discussions: bool = False,
+    discussion_offset=None,
 ) -> str:
     """Validate an API payload and render it as a standalone HTML5 document."""
     max_discussions = validate_max_discussions(max_discussions)
@@ -792,6 +813,8 @@ def render_report_html(
     )
     dedupe_discussions = validate_dedupe_discussions(dedupe_discussions)
     reverse_discussions = validate_reverse_discussions(reverse_discussions)
+    offset_provided = discussion_offset is not None
+    discussion_offset = validate_discussion_offset(discussion_offset)
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _dedupe_discussions(
@@ -820,7 +843,7 @@ def render_report_html(
 
     rendered_discussions = []
     if discussions:
-        for d in discussions[:max_discussions]:
+        for d in discussions[discussion_offset:][:max_discussions]:
             _, p_plain, _, ph_plain = _discussion_heading_parts(d)
             content = clip_body_text(d.get("content", ""), max_body_chars)
             html_heading = f"{_esc_html(p_plain)} · {_esc_html(ph_plain)}"
@@ -897,7 +920,7 @@ def render_report_html(
                 "</section>",
             ]
             hi += 1
-        remaining = len(discussions) - max_discussions
+        remaining = len(discussions) - len(rendered_discussions)
         if remaining > 0:
             body.append(f"<p>（另有 {remaining} 条记录未渲染）</p>")
 
@@ -937,6 +960,7 @@ def render_report_json(
     exclude_search=None,
     dedupe_discussions: bool = False,
     reverse_discussions: bool = False,
+    discussion_offset=None,
 ) -> str:
     """Validate an API payload and render it as a JSON document."""
     max_discussions = validate_max_discussions(max_discussions)
@@ -954,6 +978,8 @@ def render_report_json(
     )
     dedupe_discussions = validate_dedupe_discussions(dedupe_discussions)
     reverse_discussions = validate_reverse_discussions(reverse_discussions)
+    offset_provided = discussion_offset is not None
+    discussion_offset = validate_discussion_offset(discussion_offset)
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _dedupe_discussions(
@@ -978,7 +1004,7 @@ def render_report_json(
     )
 
     rendered_discussions = []
-    for d in discussions[:max_discussions]:
+    for d in discussions[discussion_offset:][:max_discussions]:
         _, p_plain, _, ph_plain = _discussion_heading_parts(d)
         rendered_discussions.append(
             {
@@ -1001,7 +1027,7 @@ def render_report_json(
         "notes": notes,
         "discussions": rendered_discussions,
         "discussions_total": len(discussions),
-        "discussions_rendered": min(len(discussions), max_discussions),
+        "discussions_rendered": len(rendered_discussions),
     }
     if persona is not None:
         report["persona_filter"] = persona
@@ -1021,6 +1047,8 @@ def render_report_json(
         report["dedupe_discussions"] = True
     if reverse_discussions:
         report["reverse_discussions"] = True
+    if offset_provided:
+        report["discussion_offset"] = discussion_offset
     return json.dumps(report, ensure_ascii=False, indent=2)
 
 
@@ -1039,6 +1067,7 @@ def summarize_report(
     exclude_search=None,
     dedupe_discussions: bool = False,
     reverse_discussions: bool = False,
+    discussion_offset=None,
 ) -> dict:
     """Machine-readable summary of a successfully rendered report.
 
@@ -1061,6 +1090,8 @@ def summarize_report(
     )
     dedupe_discussions = validate_dedupe_discussions(dedupe_discussions)
     reverse_discussions = validate_reverse_discussions(reverse_discussions)
+    offset_provided = discussion_offset is not None
+    discussion_offset = validate_discussion_offset(discussion_offset)
     discussions = data.get("discussions", []) if isinstance(data, dict) else []
     dict_discussions = (
         [d for d in discussions if isinstance(d, dict)]
@@ -1084,12 +1115,13 @@ def summarize_report(
     )
     filtered = _reverse_discussions(filtered, reverse_discussions)
     total = len(filtered)
+    rendered = len(filtered[discussion_offset:][:max_discussions])
     summary = {
         "ok": True,
         "lines": report.count("\n") + 1 if report else 0,
         "chars": len(report),
         "discussions_total": total,
-        "discussions_rendered": min(total, max_discussions),
+        "discussions_rendered": rendered,
     }
     if fmt is not None:
         summary["format"] = fmt
@@ -1111,6 +1143,8 @@ def summarize_report(
         summary["dedupe_discussions"] = True
     if reverse_discussions:
         summary["reverse_discussions"] = True
+    if offset_provided:
+        summary["discussion_offset"] = discussion_offset
     return summary
 
 
@@ -1229,6 +1263,11 @@ options:
                        reverse discussion order after filters, dedupe
                        and --sort-discussions, before --max-discussions
                        truncation (boolean flag, no value)
+  --discussion-offset N
+                       skip the first N filtered discussions after filters,
+                       dedupe, sorting and reversal, before --max-discussions
+                       truncation (0-10000, default 0; also accepts
+                       --discussion-offset=N)
   --stdout             write the rendered output to stdout instead of
                        creating report.md, report.html, report.txt, or
                        report.json
@@ -1267,6 +1306,7 @@ def _parse_args(args):
     exclude_search_filter = []
     dedupe_discussions = False
     reverse_discussions = False
+    discussion_offset = None
     i = 0
     while i < len(args):
         arg = args[i]
@@ -1507,6 +1547,44 @@ def _parse_args(args):
             i += 1
         elif arg.startswith("--reverse-discussions="):
             raise ValueError("--reverse-discussions does not take a value")
+        elif arg == "--discussion-offset":
+            if i + 1 >= len(args) or not args[i + 1] or args[i + 1].startswith("--"):
+                raise ValueError("--discussion-offset requires a value")
+            if discussion_offset is not None:
+                raise ValueError(
+                    "--discussion-offset specified more than once"
+                )
+            raw = args[i + 1]
+            if not re.fullmatch(r"-?[0-9]+", raw):
+                raise ValueError(
+                    "--discussion-offset must be an integer between 0 and 10000"
+                )
+            try:
+                discussion_offset = validate_discussion_offset(int(raw))
+            except ValueError as exc:
+                raise ValueError(
+                    "--discussion-offset must be an integer between 0 and 10000"
+                ) from exc
+            i += 2
+        elif arg.startswith("--discussion-offset="):
+            if discussion_offset is not None:
+                raise ValueError(
+                    "--discussion-offset specified more than once"
+                )
+            raw = arg.split("=", 1)[1]
+            if not raw:
+                raise ValueError("--discussion-offset requires a value")
+            if not re.fullmatch(r"-?[0-9]+", raw):
+                raise ValueError(
+                    "--discussion-offset must be an integer between 0 and 10000"
+                )
+            try:
+                discussion_offset = validate_discussion_offset(int(raw))
+            except ValueError as exc:
+                raise ValueError(
+                    "--discussion-offset must be an integer between 0 and 10000"
+                ) from exc
+            i += 1
         elif arg == "--output":
             if i + 1 >= len(args) or not args[i + 1] or args[i + 1].startswith("--"):
                 raise ValueError("--output requires a path")
@@ -1573,6 +1651,7 @@ def _parse_args(args):
         exclude_search_filter or None,
         dedupe_discussions,
         reverse_discussions,
+        discussion_offset,
     )
 
 
@@ -1599,6 +1678,7 @@ def main(argv=None) -> int:
             requested_exclude_search,
             requested_dedupe_discussions,
             requested_reverse_discussions,
+            requested_discussion_offset,
         ) = _parse_args(args)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -1656,6 +1736,7 @@ def main(argv=None) -> int:
                 exclude_search=requested_exclude_search,
                 dedupe_discussions=requested_dedupe_discussions,
                 reverse_discussions=requested_reverse_discussions,
+                discussion_offset=requested_discussion_offset,
             )
         elif fmt == "txt":
             report = render_report_text(
@@ -1672,6 +1753,7 @@ def main(argv=None) -> int:
                 exclude_search=requested_exclude_search,
                 dedupe_discussions=requested_dedupe_discussions,
                 reverse_discussions=requested_reverse_discussions,
+                discussion_offset=requested_discussion_offset,
             )
         elif fmt == "json":
             report = render_report_json(
@@ -1687,6 +1769,7 @@ def main(argv=None) -> int:
                 exclude_search=requested_exclude_search,
                 dedupe_discussions=requested_dedupe_discussions,
                 reverse_discussions=requested_reverse_discussions,
+                discussion_offset=requested_discussion_offset,
             )
         else:
             report = render_report(
@@ -1703,6 +1786,7 @@ def main(argv=None) -> int:
                 exclude_search=requested_exclude_search,
                 dedupe_discussions=requested_dedupe_discussions,
                 reverse_discussions=requested_reverse_discussions,
+                discussion_offset=requested_discussion_offset,
             )
         if check:
             summary = summarize_report(
@@ -1720,6 +1804,7 @@ def main(argv=None) -> int:
                 exclude_search=requested_exclude_search,
                 dedupe_discussions=requested_dedupe_discussions,
                 reverse_discussions=requested_reverse_discussions,
+                discussion_offset=requested_discussion_offset,
             )
             print(json.dumps(summary, sort_keys=True))
         elif to_stdout:
