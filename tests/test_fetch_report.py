@@ -4245,5 +4245,351 @@ class ReverseDiscussionTests(unittest.TestCase):
         self.assertIn("reverse_discussions", readme)
 
 
+class DiscussionOffsetTests(unittest.TestCase):
+    _run = OfflineInputTests._run
+
+    def _data(self):
+        return {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {"persona": "xulan", "phase": "blind", "content": "m0"},
+                {"persona": "xulan", "phase": "blind", "content": "m1"},
+                {"persona": "xulan", "phase": "blind", "content": "m2"},
+            ],
+        }
+
+    def _input(self, td, data):
+        path = Path(td) / "input.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return path
+
+    def test_offset_alone_skips_first_n_all_formats(self):
+        data = self._data()
+        md = fetch_report.render_report(data, discussion_offset=1)
+        self.assertEqual(md.count("### "), 2)
+        self.assertNotIn("m0", md)
+        self.assertIn("m1", md)
+        self.assertIn("m2", md)
+        self.assertIn("（另有 1 条记录未渲染）", md)
+
+        txt = fetch_report.render_report_text(data, discussion_offset=1)
+        self.assertNotIn("m0", txt)
+        self.assertIn("m1", txt)
+        self.assertIn("m2", txt)
+        self.assertIn("（另有 1 条记录未渲染）", txt)
+
+        html = fetch_report.render_report_html(data, discussion_offset=1)
+        self.assertNotIn("m0", html)
+        self.assertIn("m1", html)
+        self.assertIn("m2", html)
+        self.assertIn("（另有 1 条记录未渲染）", html)
+
+        parsed = json.loads(
+            fetch_report.render_report_json(data, discussion_offset=1)
+        )
+        self.assertEqual(
+            [d["content"] for d in parsed["discussions"]], ["m1", "m2"]
+        )
+        self.assertEqual(parsed["discussions_total"], 3)
+        self.assertEqual(parsed["discussions_rendered"], 2)
+        self.assertEqual(parsed["discussion_offset"], 1)
+
+    def test_offset_and_max_select_window_with_remaining(self):
+        data = self._data()
+        md = fetch_report.render_report(
+            data, discussion_offset=1, max_discussions=1
+        )
+        self.assertNotIn("m0", md)
+        self.assertIn("m1", md)
+        self.assertNotIn("m2", md)
+        self.assertIn("（另有 2 条记录未渲染）", md)
+
+        txt = fetch_report.render_report_text(
+            data, discussion_offset=1, max_discussions=1
+        )
+        self.assertNotIn("m0", txt)
+        self.assertIn("m1", txt)
+        self.assertIn("（另有 2 条记录未渲染）", txt)
+
+        html = fetch_report.render_report_html(
+            data, discussion_offset=1, max_discussions=1
+        )
+        self.assertNotIn("m0", html)
+        self.assertIn("m1", html)
+        self.assertIn("（另有 2 条记录未渲染）", html)
+
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data, discussion_offset=1, max_discussions=1
+            )
+        )
+        self.assertEqual(
+            [d["content"] for d in parsed["discussions"]], ["m1"]
+        )
+        self.assertEqual(parsed["discussions_total"], 3)
+        self.assertEqual(parsed["discussions_rendered"], 1)
+
+    def test_offset_applies_after_reverse(self):
+        data = self._data()
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data,
+                reverse_discussions=True,
+                discussion_offset=1,
+            )
+        )
+        self.assertEqual(
+            [d["content"] for d in parsed["discussions"]], ["m1", "m0"]
+        )
+        summary = fetch_report.summarize_report(
+            data,
+            fetch_report.render_report(
+                data,
+                reverse_discussions=True,
+                discussion_offset=1,
+            ),
+            reverse_discussions=True,
+            discussion_offset=1,
+        )
+        self.assertEqual(summary["discussions_total"], 3)
+        self.assertEqual(summary["discussions_rendered"], 2)
+        self.assertEqual(summary["discussion_offset"], 1)
+
+    def test_offset_beyond_count_renders_none_and_keeps_counts(self):
+        data = self._data()
+        md = fetch_report.render_report(data, discussion_offset=5)
+        self.assertIn("## 三角色辩论记录", md)
+        self.assertNotIn("m0", md)
+        self.assertNotIn("### ", md)
+        self.assertIn("（另有 3 条记录未渲染）", md)
+
+        txt = fetch_report.render_report_text(data, discussion_offset=5)
+        self.assertIn("三角色辩论记录", txt)
+        self.assertNotIn("m0", txt)
+        self.assertIn("（另有 3 条记录未渲染）", txt)
+
+        html = fetch_report.render_report_html(data, discussion_offset=5)
+        self.assertIn("三角色辩论记录", html)
+        self.assertNotIn("m0", html)
+        self.assertNotIn('<section class="discussion">', html)
+        self.assertIn("（另有 3 条记录未渲染）", html)
+
+        parsed = json.loads(
+            fetch_report.render_report_json(data, discussion_offset=5)
+        )
+        self.assertEqual(parsed["discussions"], [])
+        self.assertEqual(parsed["discussions_total"], 3)
+        self.assertEqual(parsed["discussions_rendered"], 0)
+        self.assertEqual(parsed["discussion_offset"], 5)
+
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--check",
+                    "--format",
+                    "json",
+                    "--discussion-offset",
+                    "5",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            self.assertEqual(summary["discussions_total"], 3)
+            self.assertEqual(summary["discussions_rendered"], 0)
+            self.assertEqual(summary["discussion_offset"], 5)
+
+    def test_offset_zero_and_absent_byte_identical(self):
+        data = self._data()
+        self.assertEqual(
+            fetch_report.render_report(data),
+            fetch_report.render_report(data, discussion_offset=0),
+        )
+        self.assertEqual(
+            fetch_report.render_report_text(data),
+            fetch_report.render_report_text(data, discussion_offset=0),
+        )
+        self.assertEqual(
+            fetch_report.render_report_html(data),
+            fetch_report.render_report_html(data, discussion_offset=0),
+        )
+        self.assertEqual(
+            fetch_report.render_report(data),
+            fetch_report.render_report(data, discussion_offset=None),
+        )
+        self.assertEqual(
+            fetch_report.render_report_json(data),
+            fetch_report.render_report_json(data, discussion_offset=None),
+        )
+        parsed_absent = json.loads(fetch_report.render_report_json(data))
+        self.assertNotIn("discussion_offset", parsed_absent)
+        parsed_zero = json.loads(
+            fetch_report.render_report_json(data, discussion_offset=0)
+        )
+        self.assertEqual(parsed_zero["discussion_offset"], 0)
+        self.assertEqual(
+            parsed_zero["discussions"], parsed_absent["discussions"]
+        )
+        self.assertEqual(
+            parsed_zero["discussions_rendered"],
+            parsed_absent["discussions_rendered"],
+        )
+
+    def test_cli_spaced_and_equals_all_formats(self):
+        data = self._data()
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            expected = {
+                "md": fetch_report.render_report(data, discussion_offset=1),
+                "txt": fetch_report.render_report_text(
+                    data, discussion_offset=1
+                ),
+                "html": fetch_report.render_report_html(
+                    data, discussion_offset=1
+                ),
+                "json": fetch_report.render_report_json(
+                    data, discussion_offset=1
+                ),
+            }
+            for fmt, exp in expected.items():
+                for flag in (
+                    ["--discussion-offset", "1"],
+                    ["--discussion-offset=1"],
+                ):
+                    with self.subTest(fmt=fmt, flag=flag):
+                        rc, stdout, stderr, _ = self._run(
+                            [
+                                "--input-json",
+                                str(path),
+                                "--format",
+                                fmt,
+                                "--stdout",
+                                *flag,
+                            ],
+                            td,
+                        )
+                        self.assertEqual(rc, 0, stderr)
+                        self.assertEqual(
+                            stdout, exp.rstrip("\n") + "\n"
+                        )
+
+    def test_json_and_check_echo_only_when_explicitly_set(self):
+        data = self._data()
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--check",
+                    "--format",
+                    "json",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            self.assertNotIn("discussion_offset", summary)
+
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--check",
+                    "--format",
+                    "json",
+                    "--discussion-offset=0",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            self.assertEqual(summary["discussion_offset"], 0)
+
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--format",
+                    "json",
+                    "--stdout",
+                    "--discussion-offset=0",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            parsed = json.loads(stdout)
+            self.assertEqual(parsed["discussion_offset"], 0)
+
+    def test_invalid_cli_values_fail_with_error_usage_and_no_output(self):
+        data = self._data()
+        cases = [
+            ["--discussion-offset", "-1"],
+            ["--discussion-offset=-1"],
+            ["--discussion-offset", "10001"],
+            ["--discussion-offset=10001"],
+            ["--discussion-offset", "abc"],
+            ["--discussion-offset=abc"],
+            ["--discussion-offset="],
+            ["--discussion-offset", ""],
+            ["--discussion-offset", "1.5"],
+            ["--discussion-offset", "+1"],
+            ["--discussion-offset", " 2"],
+            ["--discussion-offset", "1", "--discussion-offset=2"],
+            ["--discussion-offset=1", "--discussion-offset", "2"],
+            ["--discussion-offset"],
+            ["--discussion-offset", "--toc"],
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            for extra in cases:
+                with self.subTest(extra=extra):
+                    rc, stdout, stderr, _ = self._run(
+                        ["--input-json", str(path), *extra], td
+                    )
+                    self.assertEqual(rc, 1)
+                    self.assertEqual(stdout, "")
+                    lines = stderr.splitlines()
+                    self.assertTrue(lines[0].startswith("error: "))
+                    self.assertIn("usage:", stderr)
+                    self.assertNotIn("Traceback", stderr)
+                    if "-1" in " ".join(extra) or "10001" in " ".join(extra):
+                        self.assertNotIn("unknown option", stderr)
+                        self.assertIn("between 0 and 10000", stderr)
+                    self.assertFalse((Path(td) / "report.md").exists())
+
+    def test_function_layer_rejects_invalid_offsets(self):
+        data = self._data()
+        for fn in (
+            fetch_report.render_report,
+            fetch_report.render_report_text,
+            fetch_report.render_report_html,
+            fetch_report.render_report_json,
+        ):
+            for bad in (-1, 10001, "2", 2.0, True):
+                with self.subTest(fn=fn.__name__, bad=bad):
+                    with self.assertRaises(ValueError):
+                        fn(data, discussion_offset=bad)
+        report = fetch_report.render_report(data)
+        for bad in (-1, 10001, "2", 2.0, True):
+            with self.subTest(fn="summarize_report", bad=bad):
+                with self.assertRaises(ValueError):
+                    fetch_report.summarize_report(
+                        data, report, discussion_offset=bad
+                    )
+
+    def test_usage_and_readme_document_offset(self):
+        self.assertIn("--discussion-offset N", fetch_report.USAGE)
+        self.assertIn("--discussion-offset=N", fetch_report.USAGE)
+        self.assertIn("0-10000", fetch_report.USAGE)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("--discussion-offset", readme)
+        self.assertIn("discussion_offset", readme)
+
+
 if __name__ == "__main__":
     unittest.main()
