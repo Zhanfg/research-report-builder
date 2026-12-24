@@ -5787,5 +5787,475 @@ class ContentLengthFilterTests(unittest.TestCase):
         self.assertIn("max_content_length", readme)
 
 
+class PersonaLengthFilterTests(unittest.TestCase):
+    _run = OfflineInputTests._run
+
+    def _data(self):
+        return {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {"persona": "", "phase": "a", "content": "c0"},
+                {"persona": "p", "phase": "a", "content": "c1"},
+                {"persona": "ab", "phase": "b", "content": "c2"},
+                {"persona": "abc", "phase": "b", "content": "c3"},
+                {"persona": "a  b", "phase": "b", "content": "c4"},
+                {"persona": "hello", "phase": "c", "content": "c5"},
+                {"phase": "c", "content": "c6"},
+                {"persona": 123, "phase": "c", "content": "c7"},
+                {"persona": None, "phase": "c", "content": "c8"},
+                {"persona": "abcdefghij", "phase": "d", "content": "c9"},
+            ],
+        }
+
+    def _input(self, td, data):
+        path = Path(td) / "input.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return path
+
+    def _contents(self, parsed):
+        return [d["content"] for d in parsed["discussions"]]
+
+    def test_min_only_and_max_only_inclusive_all_formats(self):
+        data = self._data()
+        parsed = json.loads(
+            fetch_report.render_report_json(data, min_persona_length=3)
+        )
+        self.assertEqual(
+            self._contents(parsed), ["c3", "c4", "c5", "c9"]
+        )
+        self.assertEqual(parsed["discussions_total"], 4)
+        self.assertEqual(parsed["discussions_rendered"], 4)
+        self.assertEqual(parsed["min_persona_length"], 3)
+        self.assertNotIn("max_persona_length", parsed)
+
+        parsed = json.loads(
+            fetch_report.render_report_json(data, max_persona_length=3)
+        )
+        self.assertEqual(
+            self._contents(parsed), ["c0", "c1", "c2", "c3"]
+        )
+        self.assertEqual(parsed["discussions_total"], 4)
+        self.assertEqual(parsed["discussions_rendered"], 4)
+        self.assertEqual(parsed["max_persona_length"], 3)
+        self.assertNotIn("min_persona_length", parsed)
+
+        data_with_threes = {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {"persona": "", "phase": "a", "content": "c0"},
+                {"persona": "abc", "phase": "b", "content": "c3"},
+            ],
+        }
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data_with_threes,
+                min_persona_length=3,
+                max_persona_length=3,
+            )
+        )
+        self.assertEqual(self._contents(parsed), ["c3"])
+        self.assertEqual(parsed["discussions_total"], 1)
+
+        md = fetch_report.render_report(data, min_persona_length=3)
+        self.assertNotIn("### p\n", md)
+        self.assertNotIn("### ab\n", md)
+        self.assertIn("abc", md)
+        self.assertIn("a b", md)
+        self.assertIn("hello", md)
+        self.assertIn("abcdefghij", md)
+
+        txt = fetch_report.render_report_text(data, max_persona_length=3)
+        self.assertIn("abc", txt)
+        self.assertNotIn("hello", txt)
+        self.assertNotIn("abcdefghij", txt)
+
+        html = fetch_report.render_report_html(
+            data, min_persona_length=3, max_persona_length=5
+        )
+        self.assertIn("abc", html)
+        self.assertIn("a b", html)
+        self.assertIn("hello", html)
+        self.assertNotIn("abcdefghij", html)
+        self.assertNotIn(">ab ·", html)
+
+    def test_empty_persona_and_missing_or_non_string_excluded(self):
+        data = self._data()
+        parsed = json.loads(
+            fetch_report.render_report_json(data, min_persona_length=0)
+        )
+        self.assertEqual(
+            self._contents(parsed),
+            ["c0", "c1", "c2", "c3", "c4", "c5", "c9"],
+        )
+        self.assertEqual(parsed["discussions_total"], 7)
+
+        parsed = json.loads(
+            fetch_report.render_report_json(data, max_persona_length=100)
+        )
+        self.assertEqual(
+            self._contents(parsed),
+            ["c0", "c1", "c2", "c3", "c4", "c5", "c9"],
+        )
+        self.assertEqual(parsed["discussions_total"], 7)
+
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data, min_persona_length=0, max_persona_length=0
+            )
+        )
+        self.assertEqual(self._contents(parsed), ["c0"])
+        self.assertEqual(parsed["discussions_total"], 1)
+
+    def test_raw_length_unaffected_by_whitespace_or_body_truncation(self):
+        data = {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {"persona": "a  b", "content": "spaced"},
+                {"persona": "abc", "content": "tight"},
+                {"persona": "L" * 30, "content": "long"},
+            ],
+        }
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data,
+                min_persona_length=4,
+                max_persona_length=4,
+                max_body_chars=1,
+            )
+        )
+        self.assertEqual(self._contents(parsed), ["s…（已截断）"])
+        self.assertEqual(parsed["discussions"][0]["content"], "s…（已截断）")
+
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data,
+                min_persona_length=30,
+                max_body_chars=2,
+            )
+        )
+        self.assertEqual(self._contents(parsed), ["lo…（已截断）"])
+        self.assertEqual(
+            parsed["discussions"][0]["content"], "lo…（已截断）"
+        )
+
+    def test_combined_with_other_filters_dedupe_sort_reverse_offset_max(self):
+        data = {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {"persona": "pa", "phase": "x", "content": "one"},
+                {"persona": "pa", "phase": "x", "content": "one"},
+                {"persona": "pcc", "phase": "y", "content": "two"},
+                {"persona": "pcc", "phase": "y", "content": "two"},
+                {"persona": "pddd", "phase": "y", "content": "three"},
+                {"persona": "peeee", "phase": "y", "content": "four"},
+                {"persona": "pfffff", "phase": "z", "content": "five"},
+                {"persona": "pg", "phase": "z", "content": "six"},
+            ],
+        }
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data,
+                min_persona_length=3,
+                max_persona_length=6,
+                phase=["x", "y", "z"],
+                exclude_search=["six"],
+                dedupe_discussions=True,
+                sort_discussions="persona-length",
+                reverse_discussions=True,
+                discussion_offset=1,
+                max_discussions=2,
+            )
+        )
+        # After length+phase+exclude_search and dedupe: two(3), three(4),
+        # four(5), five(6). Sorted stable by persona length: two, three,
+        # four, five. Reversed: five, four, three, two.
+        # Offset 1 -> four, three, two; max 2 -> four, three.
+        self.assertEqual(self._contents(parsed), ["four", "three"])
+        self.assertEqual(parsed["discussions_total"], 4)
+        self.assertEqual(parsed["discussions_rendered"], 2)
+        self.assertEqual(parsed["min_persona_length"], 3)
+        self.assertEqual(parsed["max_persona_length"], 6)
+
+        md = fetch_report.render_report(
+            data,
+            min_persona_length=3,
+            max_persona_length=6,
+            exclude_search=["six"],
+            dedupe_discussions=True,
+            sort_discussions="persona-length",
+            reverse_discussions=True,
+            discussion_offset=1,
+            max_discussions=1,
+        )
+        self.assertIn("four", md)
+        self.assertNotIn("three", md)
+        self.assertIn("（另有 3 条记录未渲染）", md)
+
+        txt = fetch_report.render_report_text(
+            data,
+            min_persona_length=4,
+            exclude_search=["five"],
+        )
+        self.assertNotIn("five", txt)
+        self.assertNotIn("six", txt)
+        self.assertIn("three", txt)
+        self.assertIn("four", txt)
+        self.assertEqual(txt.count("·"), 2)
+
+        html = fetch_report.render_report_html(
+            data, max_persona_length=3, exclude_persona=["pa"]
+        )
+        self.assertIn("two", html)
+        self.assertIn("six", html)
+        self.assertNotIn("three", html)
+        self.assertNotIn("four", html)
+        self.assertNotIn(">pa ·", html)
+
+    def test_json_and_check_echo_only_when_explicitly_set(self):
+        data = self._data()
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            plain = fetch_report.render_report_json(data)
+            parsed = json.loads(plain)
+            self.assertNotIn("min_persona_length", parsed)
+            self.assertNotIn("max_persona_length", parsed)
+            self.assertEqual(
+                plain,
+                fetch_report.render_report_json(
+                    data,
+                    min_persona_length=None,
+                    max_persona_length=None,
+                ),
+            )
+            for fn in (
+                fetch_report.render_report,
+                fetch_report.render_report_text,
+                fetch_report.render_report_html,
+            ):
+                self.assertEqual(fn(data), fn(data, min_persona_length=None))
+
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--check",
+                    "--format",
+                    "json",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            self.assertNotIn("min_persona_length", summary)
+            self.assertNotIn("max_persona_length", summary)
+
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--check",
+                    "--format",
+                    "json",
+                    "--min-persona-length=0",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            self.assertEqual(summary["min_persona_length"], 0)
+            self.assertNotIn("max_persona_length", summary)
+
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--format",
+                    "json",
+                    "--stdout",
+                    "--max-persona-length",
+                    "3",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            parsed = json.loads(stdout)
+            self.assertEqual(parsed["max_persona_length"], 3)
+            self.assertNotIn("min_persona_length", parsed)
+
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--check",
+                    "--format",
+                    "md",
+                    "--min-persona-length",
+                    "3",
+                    "--max-persona-length=5",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            self.assertEqual(summary["discussions_total"], 3)
+            self.assertEqual(summary["discussions_rendered"], 3)
+            self.assertEqual(summary["min_persona_length"], 3)
+            self.assertEqual(summary["max_persona_length"], 5)
+
+    def test_cli_spaced_and_equals_all_formats(self):
+        data = self._data()
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            for fmt, fn in (
+                ("md", fetch_report.render_report),
+                ("txt", fetch_report.render_report_text),
+                ("html", fetch_report.render_report_html),
+                ("json", fetch_report.render_report_json),
+            ):
+                expected = fn(
+                    data, min_persona_length=3, max_persona_length=5
+                )
+                flags = (
+                    [
+                        "--min-persona-length",
+                        "3",
+                        "--max-persona-length",
+                        "5",
+                    ],
+                    [
+                        "--min-persona-length=3",
+                        "--max-persona-length=5",
+                    ],
+                )
+                for extra in flags:
+                    with self.subTest(fmt=fmt, extra=extra):
+                        rc, stdout, stderr, _ = self._run(
+                            [
+                                "--input-json",
+                                str(path),
+                                "--format",
+                                fmt,
+                                "--stdout",
+                                *extra,
+                            ],
+                            td,
+                        )
+                        self.assertEqual(rc, 0, stderr)
+                        self.assertEqual(stdout, expected.rstrip("\n") + "\n")
+
+    def test_invalid_cli_values_fail_with_error_usage_and_no_output(self):
+        data = self._data()
+        cases = [
+            ["--min-persona-length", "-1"],
+            ["--min-persona-length=-1"],
+            ["--min-persona-length", "100001"],
+            ["--max-persona-length=100001"],
+            ["--min-persona-length", "abc"],
+            ["--max-persona-length=abc"],
+            ["--min-persona-length="],
+            ["--min-persona-length", ""],
+            ["--max-persona-length="],
+            ["--max-persona-length", ""],
+            ["--min-persona-length", "1.5"],
+            ["--max-persona-length", "+1"],
+            ["--min-persona-length", " 2"],
+            ["--max-persona-length", "2 "],
+            ["--min-persona-length", "1", "--min-persona-length=2"],
+            ["--max-persona-length=1", "--max-persona-length", "2"],
+            ["--min-persona-length"],
+            ["--max-persona-length"],
+            ["--min-persona-length", "--toc"],
+            ["--max-persona-length", "--toc"],
+            ["--min-persona-length", "5", "--max-persona-length", "4"],
+            ["--min-persona-length=5", "--max-persona-length=4"],
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            for extra in cases:
+                with self.subTest(extra=extra):
+                    rc, stdout, stderr, _ = self._run(
+                        ["--input-json", str(path), *extra], td
+                    )
+                    self.assertEqual(rc, 1)
+                    self.assertEqual(stdout, "")
+                    lines = stderr.splitlines()
+                    self.assertTrue(lines[0].startswith("error: "))
+                    self.assertIn("usage:", stderr)
+                    self.assertNotIn("Traceback", stderr)
+                    if "min-persona-length" in " ".join(extra) or (
+                        "max-persona-length" in " ".join(extra)
+                    ):
+                        self.assertIn("persona-length", lines[0])
+                    self.assertFalse((Path(td) / "report.md").exists())
+            for extra in (
+                ["--min-persona-length", "5", "--max-persona-length", "4"],
+                ["--min-persona-length=5", "--max-persona-length=4"],
+            ):
+                with self.subTest(min_gt_max=extra):
+                    rc, stdout, stderr, _ = self._run(
+                        [
+                            "--input-json",
+                            str(path),
+                            "--format",
+                            "json",
+                            *extra,
+                        ],
+                        td,
+                    )
+                    self.assertEqual(rc, 1)
+                    self.assertIn("error: ", stderr)
+                    self.assertIn("usage:", stderr)
+                    self.assertFalse((Path(td) / "report.json").exists())
+
+    def test_function_layer_rejects_invalid_values(self):
+        data = self._data()
+        report = fetch_report.render_report(data)
+        for fn in (
+            fetch_report.render_report,
+            fetch_report.render_report_text,
+            fetch_report.render_report_html,
+            fetch_report.render_report_json,
+        ):
+            for kw in (
+                {"min_persona_length": -1},
+                {"max_persona_length": 100001},
+                {"min_persona_length": "2"},
+                {"max_persona_length": 2.0},
+                {"min_persona_length": True},
+                {"max_persona_length": False},
+                {"min_persona_length": 5, "max_persona_length": 4},
+            ):
+                with self.subTest(fn=fn.__name__, kw=kw):
+                    with self.assertRaises(ValueError):
+                        fn(data, **kw)
+        for kw in (
+            {"min_persona_length": -1},
+            {"max_persona_length": 100001},
+            {"min_persona_length": "2"},
+            {"max_persona_length": 2.0},
+            {"min_persona_length": True},
+            {"min_persona_length": 5, "max_persona_length": 4},
+        ):
+            with self.subTest(fn="summarize_report", kw=kw):
+                with self.assertRaises(ValueError):
+                    fetch_report.summarize_report(data, report, **kw)
+
+    def test_usage_and_readme_document_persona_length_filters(self):
+        self.assertIn("--min-persona-length N", fetch_report.USAGE)
+        self.assertIn("--min-persona-length=N", fetch_report.USAGE)
+        self.assertIn("--max-persona-length N", fetch_report.USAGE)
+        self.assertIn("--max-persona-length=N", fetch_report.USAGE)
+        self.assertIn("0-100000", fetch_report.USAGE)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("--min-persona-length", readme)
+        self.assertIn("--max-persona-length", readme)
+        self.assertIn("min_persona_length", readme)
+        self.assertIn("max_persona_length", readme)
+
+
 if __name__ == "__main__":
     unittest.main()
