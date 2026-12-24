@@ -3713,6 +3713,335 @@ class SearchDiscussionTests(unittest.TestCase):
         self.assertIn("search_filter", readme)
 
 
+class ContainsFilterTests(unittest.TestCase):
+    _run = OfflineInputTests._run
+
+    def _data(self):
+        return {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {"persona": "xulan", "phase": "blind", "content": "x-b"},
+                {"persona": "XuLan", "phase": "Blind", "content": "X-B"},
+                {"persona": "chengli", "phase": "collision", "content": "c-c"},
+                {"persona": "wenzheng", "phase": "resolution", "content": "w-r"},
+                {"persona": 123, "phase": None, "content": "bad"},
+                {"phase": "blind", "content": "missing-p"},
+                {"persona": "xulan", "content": "missing-ph"},
+            ],
+        }
+
+    def _input(self, td, data):
+        path = Path(td) / "input.json"
+        path.write_text(
+            json.dumps(data, ensure_ascii=False), encoding="utf-8"
+        )
+        return path
+
+    def _contents(self, parsed):
+        return [d["content"] for d in parsed["discussions"]]
+
+    def test_substring_match_all_formats_and_case_sensitive(self):
+        data = self._data()
+        md = fetch_report.render_report(data, persona_contains=["xul"])
+        self.assertEqual(md.count("### "), 2)
+        self.assertIn("x-b", md)
+        self.assertIn("missing-ph", md)
+        self.assertNotIn("X-B", md)
+        self.assertNotIn("c-c", md)
+
+        txt = fetch_report.render_report_text(data, persona_contains=["xul"])
+        self.assertIn("x-b", txt)
+        self.assertIn("missing-ph", txt)
+        self.assertNotIn("X-B", txt)
+
+        html = fetch_report.render_report_html(
+            data, persona_contains=["xul"]
+        )
+        self.assertEqual(html.count('<section class="discussion">'), 2)
+        self.assertIn("x-b", html)
+        self.assertNotIn("X-B", html)
+
+        parsed = json.loads(
+            fetch_report.render_report_json(data, persona_contains=["xul"])
+        )
+        self.assertEqual(self._contents(parsed), ["x-b", "missing-ph"])
+        self.assertEqual(parsed["persona_contains"], ["xul"])
+        self.assertNotIn("phase_contains", parsed)
+
+        for kwargs in (
+            {"persona_contains": ["XULAN"]},
+            {"persona_contains": ["xulAN"]},
+            {"phase_contains": ["BLIND"]},
+        ):
+            with self.subTest(kwargs=kwargs):
+                parsed = json.loads(
+                    fetch_report.render_report_json(data, **kwargs)
+                )
+                self.assertEqual(parsed["discussions_total"], 0)
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data, phase_contains=["blind", "BLIND"]
+            )
+        )
+        self.assertEqual(self._contents(parsed), ["x-b", "missing-p"])
+        parsed = json.loads(
+            fetch_report.render_report_json(data, persona_contains=["XuL"])
+        )
+        self.assertEqual(self._contents(parsed), ["X-B"])
+        parsed = json.loads(
+            fetch_report.render_report_json(data, phase_contains=["Blind"])
+        )
+        self.assertEqual(self._contents(parsed), ["X-B"])
+
+    def test_or_within_flag_and_and_across_flags(self):
+        data = self._data()
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data, persona_contains=["xul", "wenz"]
+            )
+        )
+        self.assertEqual(
+            self._contents(parsed), ["x-b", "w-r", "missing-ph"]
+        )
+        self.assertEqual(parsed["discussions_total"], 3)
+        self.assertEqual(parsed["persona_contains"], ["xul", "wenz"])
+
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data, phase_contains=["blind", "solution"]
+            )
+        )
+        self.assertEqual(
+            self._contents(parsed), ["x-b", "w-r", "missing-p"]
+        )
+        self.assertEqual(parsed["phase_contains"], ["blind", "solution"])
+
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data,
+                persona_contains=["xul", "wenz"],
+                phase_contains=["blind", "solution"],
+            )
+        )
+        self.assertEqual(self._contents(parsed), ["x-b", "w-r"])
+        self.assertEqual(parsed["discussions_total"], 2)
+        self.assertEqual(parsed["persona_contains"], ["xul", "wenz"])
+        self.assertEqual(parsed["phase_contains"], ["blind", "solution"])
+
+    def test_non_string_and_missing_fields_never_match(self):
+        data = self._data()
+        for kwargs in (
+            {"persona_contains": ["123"]},
+            {"phase_contains": ["None"]},
+            {"persona_contains": ["xul"], "phase_contains": ["solution"]},
+        ):
+            with self.subTest(kwargs=kwargs):
+                parsed = json.loads(
+                    fetch_report.render_report_json(data, **kwargs)
+                )
+                self.assertEqual(parsed["discussions_total"], 0)
+                self.assertEqual(parsed["discussions"], [])
+
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data, phase_contains=["blind"]
+            )
+        )
+        self.assertEqual(self._contents(parsed), ["x-b", "missing-p"])
+        self.assertNotIn("missing-ph", self._contents(parsed))
+
+    def test_applied_before_dedupe_sort_reverse_offset_and_max(self):
+        data = {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {"persona": "xulan", "phase": "blind", "content": "bb"},
+                {"persona": "xulan", "phase": "blind", "content": "bb"},
+                {"persona": "chengli", "phase": "blind", "content": "zzz"},
+                {"persona": "xulan", "phase": "collision", "content": "yy"},
+                {"persona": "xulan", "phase": "blind", "content": "a"},
+            ],
+        }
+        kwargs = {
+            "persona_contains": ["xul"],
+            "phase_contains": ["blind"],
+            "dedupe_discussions": True,
+            "sort_discussions": "content-length",
+            "reverse_discussions": True,
+            "discussion_offset": 1,
+            "max_discussions": 1,
+        }
+        parsed = json.loads(fetch_report.render_report_json(data, **kwargs))
+        self.assertEqual(self._contents(parsed), ["a"])
+        self.assertEqual(parsed["discussions_total"], 2)
+        self.assertEqual(parsed["discussions_rendered"], 1)
+        self.assertEqual(parsed["persona_contains"], ["xul"])
+        self.assertEqual(parsed["phase_contains"], ["blind"])
+
+        report = fetch_report.render_report(data, **kwargs)
+        self.assertIn("a", report)
+        self.assertNotIn("bb", report)
+        self.assertIn("（另有 1 条记录未渲染）", report)
+        for render in (
+            fetch_report.render_report_text,
+            fetch_report.render_report_html,
+        ):
+            out = render(data, **kwargs)
+            self.assertIn("a", out)
+            self.assertNotIn("bb", out)
+            self.assertIn("（另有 1 条记录未渲染）", out)
+
+        summary = fetch_report.summarize_report(data, report, **kwargs)
+        self.assertEqual(summary["discussions_total"], 2)
+        self.assertEqual(summary["discussions_rendered"], 1)
+        self.assertEqual(summary["persona_contains"], ["xul"])
+        self.assertEqual(summary["phase_contains"], ["blind"])
+
+    def test_cli_equals_form_all_formats_and_check_echo(self):
+        data = self._data()
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            kwargs = {
+                "persona_contains": ["xul", "wenz"],
+                "phase_contains": ["blind", "solution"],
+            }
+            expected = {
+                "md": fetch_report.render_report(data, **kwargs),
+                "txt": fetch_report.render_report_text(data, **kwargs),
+                "html": fetch_report.render_report_html(data, **kwargs),
+                "json": fetch_report.render_report_json(data, **kwargs),
+            }
+            args = [
+                "--input-json",
+                str(path),
+                "--stdout",
+                "--persona-contains=xul",
+                "--persona-contains",
+                "wenz",
+                "--phase-contains=blind",
+                "--phase-contains",
+                "solution",
+            ]
+            for fmt, exp in expected.items():
+                with self.subTest(fmt=fmt):
+                    rc, stdout, stderr, _ = self._run(
+                        args + ["--format", fmt], td
+                    )
+                    self.assertEqual(rc, 0, stderr)
+                    self.assertEqual(stdout, exp.rstrip("\n") + "\n")
+
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--check",
+                 "--persona-contains=xul", "--phase-contains=blind"],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            self.assertEqual(summary["persona_contains"], ["xul"])
+            self.assertEqual(summary["phase_contains"], ["blind"])
+            self.assertEqual(summary["discussions_total"], 1)
+            self.assertFalse((Path(td) / "report.md").exists())
+
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--format=json", "--stdout",
+                 "--persona-contains=xul"],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            parsed = json.loads(stdout)
+            self.assertEqual(parsed["persona_contains"], ["xul"])
+            self.assertNotIn("phase_contains", parsed)
+
+    def test_empty_and_missing_values_error_naming_flag(self):
+        data = self._data()
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            for flag in ("--persona-contains", "--phase-contains"):
+                cases = [
+                    [flag],
+                    [flag, ""],
+                    [flag + "="],
+                    [flag, "--toc"],
+                ]
+                for extra in cases:
+                    with self.subTest(extra=extra):
+                        rc, stdout, stderr, _ = self._run(
+                            ["--input-json", str(path), *extra], td
+                        )
+                        self.assertEqual(rc, 1)
+                        self.assertEqual(stdout, "")
+                        lines = stderr.splitlines()
+                        self.assertTrue(lines[0].startswith("error: "))
+                        self.assertIn(flag, lines[0])
+                        self.assertIn("requires a value", lines[0])
+                        self.assertIn("usage:", stderr)
+                        self.assertNotIn("Traceback", stderr)
+                        self.assertFalse((Path(td) / "report.md").exists())
+
+    def test_function_layer_rejects_invalid_contains_and_default_identical(self):
+        data = self._data()
+        for fn in (
+            fetch_report.render_report,
+            fetch_report.render_report_text,
+            fetch_report.render_report_html,
+            fetch_report.render_report_json,
+        ):
+            for name in ("persona_contains", "phase_contains"):
+                for bad in ("xul", [], [""], [1], [None], 5, {"xul"}):
+                    with self.subTest(fn=fn.__name__, name=name, bad=bad):
+                        with self.assertRaises(ValueError):
+                            fn(data, **{name: bad})
+            with self.subTest(fn=fn.__name__, default=True):
+                self.assertEqual(
+                    fn(data),
+                    fn(
+                        data,
+                        persona_contains=None,
+                        phase_contains=None,
+                    ),
+                )
+        report = fetch_report.render_report(data)
+        for name in ("persona_contains", "phase_contains"):
+            for bad in ("xul", [], [""], [1], [None], 5, {"xul"}):
+                with self.subTest(fn="summarize_report", name=name, bad=bad):
+                    with self.assertRaises(ValueError):
+                        fetch_report.summarize_report(
+                            data, report, **{name: bad}
+                        )
+        parsed = json.loads(fetch_report.render_report_json(data))
+        self.assertNotIn("persona_contains", parsed)
+        self.assertNotIn("phase_contains", parsed)
+        summary = fetch_report.summarize_report(data, report)
+        self.assertNotIn("persona_contains", summary)
+        self.assertNotIn("phase_contains", summary)
+        self.assertEqual(summary["discussions_total"], 7)
+        self.assertEqual(summary["discussions_rendered"], 7)
+
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--check"], td
+            )
+            self.assertEqual(rc, 0, stderr)
+            self.assertEqual(json.loads(stdout), summary)
+
+    def test_usage_and_readme_document_contains(self):
+        for text in (fetch_report.USAGE,):
+            self.assertIn("--persona-contains TEXT", text)
+            self.assertIn("--persona-contains=TEXT", text)
+            self.assertIn("--phase-contains TEXT", text)
+            self.assertIn("--phase-contains=TEXT", text)
+            self.assertIn("case-sensitive", text)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("--persona-contains TEXT", readme)
+        self.assertIn("--persona-contains=TEXT", readme)
+        self.assertIn("--phase-contains TEXT", readme)
+        self.assertIn("--phase-contains=TEXT", readme)
+        self.assertIn("persona_contains", readme)
+        self.assertIn("phase_contains", readme)
+
+
 class ExcludeSearchDiscussionTests(unittest.TestCase):
     _run = OfflineInputTests._run
 
