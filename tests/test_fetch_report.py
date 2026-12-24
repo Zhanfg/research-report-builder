@@ -6257,5 +6257,161 @@ class PersonaLengthFilterTests(unittest.TestCase):
         self.assertIn("max_persona_length", readme)
 
 
+class PhaseLengthFilterTests(unittest.TestCase):
+    _run = OfflineInputTests._run
+
+    def _data(self):
+        return {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {"persona": "p", "phase": "", "content": "c0"},
+                {"persona": "p", "phase": "a", "content": "c1"},
+                {"persona": "p", "phase": "ab", "content": "c2"},
+                {"persona": "p", "phase": "abc", "content": "c3"},
+                {"persona": "p", "phase": "a  b", "content": "c4"},
+                {"persona": "p", "phase": "hello", "content": "c5"},
+                {"persona": "p", "content": "c6"},
+                {"persona": "p", "phase": 123, "content": "c7"},
+                {"persona": "p", "phase": None, "content": "c8"},
+                {"persona": "p", "phase": "abcdefghij", "content": "c9"},
+            ],
+        }
+
+    def _contents(self, parsed):
+        return [d["content"] for d in parsed["discussions"]]
+
+    def test_min_max_inclusive_and_echo(self):
+        data = self._data()
+        parsed = json.loads(
+            fetch_report.render_report_json(data, min_phase_length=3)
+        )
+        self.assertEqual(self._contents(parsed), ["c3", "c4", "c5", "c9"])
+        self.assertEqual(parsed["discussions_total"], 4)
+        self.assertEqual(parsed["min_phase_length"], 3)
+        self.assertNotIn("max_phase_length", parsed)
+        parsed = json.loads(
+            fetch_report.render_report_json(data, max_phase_length=3)
+        )
+        self.assertEqual(self._contents(parsed), ["c0", "c1", "c2", "c3"])
+        self.assertEqual(parsed["max_phase_length"], 3)
+        self.assertNotIn("min_phase_length", parsed)
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data, min_phase_length=3, max_phase_length=5
+            )
+        )
+        self.assertEqual(self._contents(parsed), ["c3", "c4", "c5"])
+        # Unset: no echo keys, all entries kept.
+        parsed = json.loads(fetch_report.render_report_json(data))
+        self.assertEqual(parsed["discussions_total"], 10)
+        self.assertNotIn("min_phase_length", parsed)
+        self.assertNotIn("max_phase_length", parsed)
+
+    def test_all_formats_and_combination(self):
+        data = self._data()
+        md = fetch_report.render_report(data, min_phase_length=5)
+        self.assertIn("hello", md)
+        self.assertNotIn("· abc\n", md)
+        txt = fetch_report.render_report_text(data, max_phase_length=2)
+        self.assertIn("ab", txt)
+        self.assertNotIn("hello", txt)
+        html = fetch_report.render_report_html(
+            data, min_phase_length=3, max_phase_length=3
+        )
+        self.assertIn("abc", html)
+        self.assertNotIn("hello", html)
+        # Combines (AND) with persona-length filter.
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data, min_phase_length=3, max_persona_length=1
+            )
+        )
+        self.assertEqual(self._contents(parsed), ["c3", "c4", "c5", "c9"])
+
+    def test_function_level_validation(self):
+        data = self._data()
+        report = fetch_report.render_report(data)
+        for fn in (
+            fetch_report.render_report,
+            fetch_report.render_report_text,
+            fetch_report.render_report_html,
+            fetch_report.render_report_json,
+        ):
+            for kw in (
+                {"min_phase_length": -1},
+                {"max_phase_length": 100001},
+                {"min_phase_length": "2"},
+                {"max_phase_length": 2.0},
+                {"min_phase_length": True},
+                {"min_phase_length": 5, "max_phase_length": 4},
+            ):
+                with self.subTest(fn=fn.__name__, kw=kw):
+                    with self.assertRaises(ValueError):
+                        fn(data, **kw)
+        with self.assertRaises(ValueError):
+            fetch_report.summarize_report(
+                data, report, min_phase_length=5, max_phase_length=4
+            )
+
+    def test_cli_forms_check_echo_and_errors(self):
+        data = self._data()
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "input.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            rc, out, err, _ = self._run(
+                [
+                    "--input-json", str(path), "--format", "json",
+                    "--stdout", "--min-phase-length=3",
+                    "--max-phase-length", "5",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, err)
+            parsed = json.loads(out)
+            self.assertEqual(self._contents(parsed), ["c3", "c4", "c5"])
+            self.assertEqual(parsed["min_phase_length"], 3)
+            self.assertEqual(parsed["max_phase_length"], 5)
+            rc, out, err, _ = self._run(
+                [
+                    "--input-json", str(path), "--check",
+                    "--min-phase-length", "3",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, err)
+            summary = json.loads(out)
+            self.assertEqual(summary["discussions_total"], 4)
+            self.assertEqual(summary["min_phase_length"], 3)
+            self.assertNotIn("max_phase_length", summary)
+            for argv in (
+                ["--min-phase-length"],
+                ["--min-phase-length="],
+                ["--min-phase-length", "x"],
+                ["--min-phase-length", "-1"],
+                ["--max-phase-length", "100001"],
+                ["--min-phase-length", "2", "--min-phase-length=3"],
+                ["--min-phase-length", "5", "--max-phase-length", "4"],
+            ):
+                with self.subTest(argv=argv):
+                    rc, out, err, _ = self._run(
+                        ["--input-json", str(path), "--stdout"] + argv, td
+                    )
+                    self.assertEqual(rc, 1)
+                    self.assertIn("phase-length", err)
+
+    def test_usage_and_readme_document_phase_length_filters(self):
+        self.assertIn("--min-phase-length N", fetch_report.USAGE)
+        self.assertIn("--min-phase-length=N", fetch_report.USAGE)
+        self.assertIn("--max-phase-length N", fetch_report.USAGE)
+        self.assertIn("--max-phase-length=N", fetch_report.USAGE)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("--min-phase-length", readme)
+        self.assertIn("--max-phase-length", readme)
+        self.assertIn("min_phase_length", readme)
+        self.assertIn("max_phase_length", readme)
+
+
+
 if __name__ == "__main__":
     unittest.main()

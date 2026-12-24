@@ -42,6 +42,7 @@ MAX_BODY_CHARS = 20000
 MAX_BODY_CHARS_LIMIT = 100000
 MAX_CONTENT_LENGTH_LIMIT = 100000
 MAX_PERSONA_LENGTH_LIMIT = 100000
+MAX_PHASE_LENGTH_LIMIT = 100000
 TRUNCATION_MARKER = "…（已截断）"
 
 _WHITESPACE_CONTROL_RE = re.compile(r"[\s\x00-\x1f\x7f-\x9f]+")
@@ -411,6 +412,44 @@ def validate_persona_length_bounds(min_persona_length, max_persona_length):
         )
 
 
+def validate_min_phase_length(value):
+    """Validate an optional minimum phase length of 0..100000 inclusive."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(
+            "min_phase_length must be an integer between 0 and 100000"
+        )
+    if value < 0 or value > MAX_PHASE_LENGTH_LIMIT:
+        raise ValueError("min_phase_length must be between 0 and 100000")
+    return value
+
+
+def validate_max_phase_length(value):
+    """Validate an optional maximum phase length of 0..100000 inclusive."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(
+            "max_phase_length must be an integer between 0 and 100000"
+        )
+    if value < 0 or value > MAX_PHASE_LENGTH_LIMIT:
+        raise ValueError("max_phase_length must be between 0 and 100000")
+    return value
+
+
+def validate_phase_length_bounds(min_phase_length, max_phase_length):
+    """Reject a minimum phase length greater than a maximum one."""
+    if (
+        min_phase_length is not None
+        and max_phase_length is not None
+        and min_phase_length > max_phase_length
+    ):
+        raise ValueError(
+            "min_phase_length must not exceed max_phase_length"
+        )
+
+
 def validate_filter_values(value, name: str):
     """Validate an optional exact-match filter list of non-empty strings."""
     if value is None:
@@ -541,6 +580,8 @@ def _filter_discussions(
     max_content_length=None,
     min_persona_length=None,
     max_persona_length=None,
+    min_phase_length=None,
+    max_phase_length=None,
 ):
     """Return discussions matching exact raw persona/phase values.
 
@@ -548,7 +589,7 @@ def _filter_discussions(
     excludes are applied after includes, with multiple values in one
     dimension OR-ed and dimensions AND-ed. Non-string raw values never
     match an include filter and are never excluded by an exclude filter.
-    Content/persona-length bounds are inclusive and exclude missing or
+    Content/persona/phase-length bounds are inclusive and exclude missing or
     non-string values when either bound is set.
     """
     if (
@@ -562,6 +603,8 @@ def _filter_discussions(
         and max_content_length is None
         and min_persona_length is None
         and max_persona_length is None
+        and min_phase_length is None
+        and max_phase_length is None
     ):
         return discussions
     persona_values = set(persona) if persona is not None else None
@@ -663,6 +706,21 @@ def _filter_discussions(
                 and persona_length > max_persona_length
             ):
                 continue
+        if min_phase_length is not None or max_phase_length is not None:
+            raw_phase = d.get("phase")
+            if not isinstance(raw_phase, str):
+                continue
+            phase_length = len(raw_phase)
+            if (
+                min_phase_length is not None
+                and phase_length < min_phase_length
+            ):
+                continue
+            if (
+                max_phase_length is not None
+                and phase_length > max_phase_length
+            ):
+                continue
         filtered.append(d)
     return filtered
 
@@ -686,6 +744,8 @@ def render_report(
     max_content_length=None,
     min_persona_length=None,
     max_persona_length=None,
+    min_phase_length=None,
+    max_phase_length=None,
 ) -> str:
     """Validate an API payload and render it as report.md text."""
     max_discussions = validate_max_discussions(max_discussions)
@@ -711,6 +771,9 @@ def render_report(
     min_persona_length = validate_min_persona_length(min_persona_length)
     max_persona_length = validate_max_persona_length(max_persona_length)
     validate_persona_length_bounds(min_persona_length, max_persona_length)
+    min_phase_length = validate_min_phase_length(min_phase_length)
+    max_phase_length = validate_max_phase_length(max_phase_length)
+    validate_phase_length_bounds(min_phase_length, max_phase_length)
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _dedupe_discussions(
@@ -726,6 +789,8 @@ def render_report(
                 max_content_length,
                 min_persona_length,
                 max_persona_length,
+                min_phase_length,
+                max_phase_length,
             ),
             dedupe_discussions,
         ),
@@ -821,6 +886,8 @@ def render_report_text(
     max_content_length=None,
     min_persona_length=None,
     max_persona_length=None,
+    min_phase_length=None,
+    max_phase_length=None,
 ) -> str:
     """Validate an API payload and render it as plain text."""
     max_discussions = validate_max_discussions(max_discussions)
@@ -846,6 +913,9 @@ def render_report_text(
     min_persona_length = validate_min_persona_length(min_persona_length)
     max_persona_length = validate_max_persona_length(max_persona_length)
     validate_persona_length_bounds(min_persona_length, max_persona_length)
+    min_phase_length = validate_min_phase_length(min_phase_length)
+    max_phase_length = validate_max_phase_length(max_phase_length)
+    validate_phase_length_bounds(min_phase_length, max_phase_length)
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _dedupe_discussions(
@@ -861,6 +931,8 @@ def render_report_text(
                 max_content_length,
                 min_persona_length,
                 max_persona_length,
+                min_phase_length,
+                max_phase_length,
             ),
             dedupe_discussions,
         ),
@@ -967,6 +1039,8 @@ def render_report_html(
     max_content_length=None,
     min_persona_length=None,
     max_persona_length=None,
+    min_phase_length=None,
+    max_phase_length=None,
 ) -> str:
     """Validate an API payload and render it as a standalone HTML5 document."""
     max_discussions = validate_max_discussions(max_discussions)
@@ -992,6 +1066,9 @@ def render_report_html(
     min_persona_length = validate_min_persona_length(min_persona_length)
     max_persona_length = validate_max_persona_length(max_persona_length)
     validate_persona_length_bounds(min_persona_length, max_persona_length)
+    min_phase_length = validate_min_phase_length(min_phase_length)
+    max_phase_length = validate_max_phase_length(max_phase_length)
+    validate_phase_length_bounds(min_phase_length, max_phase_length)
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _dedupe_discussions(
@@ -1007,6 +1084,8 @@ def render_report_html(
                 max_content_length,
                 min_persona_length,
                 max_persona_length,
+                min_phase_length,
+                max_phase_length,
             ),
             dedupe_discussions,
         ),
@@ -1146,6 +1225,8 @@ def render_report_json(
     max_content_length=None,
     min_persona_length=None,
     max_persona_length=None,
+    min_phase_length=None,
+    max_phase_length=None,
 ) -> str:
     """Validate an API payload and render it as a JSON document."""
     max_discussions = validate_max_discussions(max_discussions)
@@ -1169,12 +1250,17 @@ def render_report_json(
     max_content_provided = max_content_length is not None
     min_persona_provided = min_persona_length is not None
     max_persona_provided = max_persona_length is not None
+    min_phase_provided = min_phase_length is not None
+    max_phase_provided = max_phase_length is not None
     min_content_length = validate_min_content_length(min_content_length)
     max_content_length = validate_max_content_length(max_content_length)
     validate_content_length_bounds(min_content_length, max_content_length)
     min_persona_length = validate_min_persona_length(min_persona_length)
     max_persona_length = validate_max_persona_length(max_persona_length)
     validate_persona_length_bounds(min_persona_length, max_persona_length)
+    min_phase_length = validate_min_phase_length(min_phase_length)
+    max_phase_length = validate_max_phase_length(max_phase_length)
+    validate_phase_length_bounds(min_phase_length, max_phase_length)
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _dedupe_discussions(
@@ -1190,6 +1276,8 @@ def render_report_json(
                 max_content_length,
                 min_persona_length,
                 max_persona_length,
+                min_phase_length,
+                max_phase_length,
             ),
             dedupe_discussions,
         ),
@@ -1256,6 +1344,10 @@ def render_report_json(
         report["min_persona_length"] = min_persona_length
     if max_persona_provided:
         report["max_persona_length"] = max_persona_length
+    if min_phase_provided:
+        report["min_phase_length"] = min_phase_length
+    if max_phase_provided:
+        report["max_phase_length"] = max_phase_length
     return json.dumps(report, ensure_ascii=False, indent=2)
 
 
@@ -1279,6 +1371,8 @@ def summarize_report(
     max_content_length=None,
     min_persona_length=None,
     max_persona_length=None,
+    min_phase_length=None,
+    max_phase_length=None,
 ) -> dict:
     """Machine-readable summary of a successfully rendered report.
 
@@ -1307,12 +1401,17 @@ def summarize_report(
     max_content_provided = max_content_length is not None
     min_persona_provided = min_persona_length is not None
     max_persona_provided = max_persona_length is not None
+    min_phase_provided = min_phase_length is not None
+    max_phase_provided = max_phase_length is not None
     min_content_length = validate_min_content_length(min_content_length)
     max_content_length = validate_max_content_length(max_content_length)
     validate_content_length_bounds(min_content_length, max_content_length)
     min_persona_length = validate_min_persona_length(min_persona_length)
     max_persona_length = validate_max_persona_length(max_persona_length)
     validate_persona_length_bounds(min_persona_length, max_persona_length)
+    min_phase_length = validate_min_phase_length(min_phase_length)
+    max_phase_length = validate_max_phase_length(max_phase_length)
+    validate_phase_length_bounds(min_phase_length, max_phase_length)
     discussions = data.get("discussions", []) if isinstance(data, dict) else []
     dict_discussions = (
         [d for d in discussions if isinstance(d, dict)]
@@ -1333,6 +1432,8 @@ def summarize_report(
                 max_content_length,
                 min_persona_length,
                 max_persona_length,
+                min_phase_length,
+                max_phase_length,
             ),
             dedupe_discussions,
         ),
@@ -1378,6 +1479,10 @@ def summarize_report(
         summary["min_persona_length"] = min_persona_length
     if max_persona_provided:
         summary["max_persona_length"] = max_persona_length
+    if min_phase_provided:
+        summary["min_phase_length"] = min_phase_length
+    if max_phase_provided:
+        summary["max_phase_length"] = max_phase_length
     return summary
 
 
@@ -1539,6 +1644,24 @@ options:
                        applied with filters before dedupe, sorting, offset
                        and --max-discussions; also accepts
                        --max-persona-length=N)
+  --min-phase-length N
+                       only render discussions whose raw phase string
+                       length is at least N (0-100000 inclusive, combined
+                       with --max-phase-length; missing or non-string
+                       phase never matches when set; raw length without
+                       whitespace folding or --max-body-chars truncation;
+                       applied with filters before dedupe, sorting, offset
+                       and --max-discussions; also accepts
+                       --min-phase-length=N)
+  --max-phase-length N
+                       only render discussions whose raw phase string
+                       length is at most N (0-100000 inclusive, combined
+                       with --min-phase-length; missing or non-string
+                       phase never matches when set; raw length without
+                       whitespace folding or --max-body-chars truncation;
+                       applied with filters before dedupe, sorting, offset
+                       and --max-discussions; also accepts
+                       --max-phase-length=N)
   --stdout             write the rendered output to stdout instead of
                        creating report.md, report.html, report.txt, or
                        report.json
@@ -1582,6 +1705,8 @@ def _parse_args(args):
     max_content_length = None
     min_persona_length = None
     max_persona_length = None
+    min_phase_length = None
+    max_phase_length = None
     i = 0
     while i < len(args):
         arg = args[i]
@@ -2012,6 +2137,82 @@ def _parse_args(args):
                     "--max-persona-length must be an integer between 0 and 100000"
                 ) from exc
             i += 1
+        elif arg == "--min-phase-length":
+            if i + 1 >= len(args) or not args[i + 1] or args[i + 1].startswith("--"):
+                raise ValueError("--min-phase-length requires a value")
+            if min_phase_length is not None:
+                raise ValueError(
+                    "--min-phase-length specified more than once"
+                )
+            raw = args[i + 1]
+            if not re.fullmatch(r"-?[0-9]+", raw):
+                raise ValueError(
+                    "--min-phase-length must be an integer between 0 and 100000"
+                )
+            try:
+                min_phase_length = validate_min_phase_length(int(raw))
+            except ValueError as exc:
+                raise ValueError(
+                    "--min-phase-length must be an integer between 0 and 100000"
+                ) from exc
+            i += 2
+        elif arg.startswith("--min-phase-length="):
+            if min_phase_length is not None:
+                raise ValueError(
+                    "--min-phase-length specified more than once"
+                )
+            raw = arg.split("=", 1)[1]
+            if not raw:
+                raise ValueError("--min-phase-length requires a value")
+            if not re.fullmatch(r"-?[0-9]+", raw):
+                raise ValueError(
+                    "--min-phase-length must be an integer between 0 and 100000"
+                )
+            try:
+                min_phase_length = validate_min_phase_length(int(raw))
+            except ValueError as exc:
+                raise ValueError(
+                    "--min-phase-length must be an integer between 0 and 100000"
+                ) from exc
+            i += 1
+        elif arg == "--max-phase-length":
+            if i + 1 >= len(args) or not args[i + 1] or args[i + 1].startswith("--"):
+                raise ValueError("--max-phase-length requires a value")
+            if max_phase_length is not None:
+                raise ValueError(
+                    "--max-phase-length specified more than once"
+                )
+            raw = args[i + 1]
+            if not re.fullmatch(r"-?[0-9]+", raw):
+                raise ValueError(
+                    "--max-phase-length must be an integer between 0 and 100000"
+                )
+            try:
+                max_phase_length = validate_max_phase_length(int(raw))
+            except ValueError as exc:
+                raise ValueError(
+                    "--max-phase-length must be an integer between 0 and 100000"
+                ) from exc
+            i += 2
+        elif arg.startswith("--max-phase-length="):
+            if max_phase_length is not None:
+                raise ValueError(
+                    "--max-phase-length specified more than once"
+                )
+            raw = arg.split("=", 1)[1]
+            if not raw:
+                raise ValueError("--max-phase-length requires a value")
+            if not re.fullmatch(r"-?[0-9]+", raw):
+                raise ValueError(
+                    "--max-phase-length must be an integer between 0 and 100000"
+                )
+            try:
+                max_phase_length = validate_max_phase_length(int(raw))
+            except ValueError as exc:
+                raise ValueError(
+                    "--max-phase-length must be an integer between 0 and 100000"
+                ) from exc
+            i += 1
         elif arg == "--output":
             if i + 1 >= len(args) or not args[i + 1] or args[i + 1].startswith("--"):
                 raise ValueError("--output requires a path")
@@ -2074,6 +2275,14 @@ def _parse_args(args):
         raise ValueError(
             "--min-persona-length must not exceed --max-persona-length"
         )
+    if (
+        min_phase_length is not None
+        and max_phase_length is not None
+        and min_phase_length > max_phase_length
+    ):
+        raise ValueError(
+            "--min-phase-length must not exceed --max-phase-length"
+        )
     return (
         input_json,
         positionals,
@@ -2099,6 +2308,8 @@ def _parse_args(args):
         max_content_length,
         min_persona_length,
         max_persona_length,
+        min_phase_length,
+        max_phase_length,
     )
 
 
@@ -2130,6 +2341,8 @@ def main(argv=None) -> int:
             requested_max_content_length,
             requested_min_persona_length,
             requested_max_persona_length,
+            requested_min_phase_length,
+            requested_max_phase_length,
         ) = _parse_args(args)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -2192,6 +2405,8 @@ def main(argv=None) -> int:
                 max_content_length=requested_max_content_length,
                 min_persona_length=requested_min_persona_length,
                 max_persona_length=requested_max_persona_length,
+                min_phase_length=requested_min_phase_length,
+                max_phase_length=requested_max_phase_length,
             )
         elif fmt == "txt":
             report = render_report_text(
@@ -2213,6 +2428,8 @@ def main(argv=None) -> int:
                 max_content_length=requested_max_content_length,
                 min_persona_length=requested_min_persona_length,
                 max_persona_length=requested_max_persona_length,
+                min_phase_length=requested_min_phase_length,
+                max_phase_length=requested_max_phase_length,
             )
         elif fmt == "json":
             report = render_report_json(
@@ -2233,6 +2450,8 @@ def main(argv=None) -> int:
                 max_content_length=requested_max_content_length,
                 min_persona_length=requested_min_persona_length,
                 max_persona_length=requested_max_persona_length,
+                min_phase_length=requested_min_phase_length,
+                max_phase_length=requested_max_phase_length,
             )
         else:
             report = render_report(
@@ -2254,6 +2473,8 @@ def main(argv=None) -> int:
                 max_content_length=requested_max_content_length,
                 min_persona_length=requested_min_persona_length,
                 max_persona_length=requested_max_persona_length,
+                min_phase_length=requested_min_phase_length,
+                max_phase_length=requested_max_phase_length,
             )
         if check:
             summary = summarize_report(
@@ -2276,6 +2497,8 @@ def main(argv=None) -> int:
                 max_content_length=requested_max_content_length,
                 min_persona_length=requested_min_persona_length,
                 max_persona_length=requested_max_persona_length,
+                min_phase_length=requested_min_phase_length,
+                max_phase_length=requested_max_phase_length,
             )
             print(json.dumps(summary, sort_keys=True))
         elif to_stdout:
