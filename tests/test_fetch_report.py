@@ -5071,6 +5071,255 @@ class PersonaLengthSortDiscussionTests(unittest.TestCase):
         self.assertIn("sort_discussions", readme)
 
 
+class PhaseLengthSortDiscussionTests(unittest.TestCase):
+    _run = OfflineInputTests._run
+
+    def _data(self):
+        return {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {"persona": "p1", "phase": "a", "content": "one"},
+                {"persona": "pp", "phase": "bb", "content": "two"},
+                {"persona": "pn", "phase": 123, "content": "nonstring"},
+                {"persona": "px", "phase": "x", "content": "three"},
+                {"persona": "pl", "phase": "four", "content": "four"},
+                {"persona": "pm", "content": "missing"},
+                {"persona": "pe", "phase": "", "content": "empty"},
+                {"persona": "pz", "phase": "zz", "content": "five"},
+            ],
+        }
+
+    def _contents(self, parsed):
+        return [d["content"] for d in parsed["discussions"]]
+
+    def test_ascending_length_tie_stability_and_sinks_last(self):
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                self._data(), sort_discussions="phase-length"
+            )
+        )
+        self.assertEqual(
+            self._contents(parsed),
+            [
+                "empty",
+                "one",
+                "three",
+                "two",
+                "five",
+                "four",
+                "nonstring",
+                "missing",
+            ],
+        )
+        self.assertEqual(parsed["sort_discussions"], "phase-length")
+        direct = fetch_report._sort_discussions(
+            [
+                {"phase": "a  b", "id": 1},
+                {"phase": "abcd", "id": 2},
+                {"phase": None, "id": 3},
+                {"phase": 5, "id": 4},
+                {"phase": "x", "id": 5},
+            ],
+            "phase-length",
+        )
+        self.assertEqual([d["id"] for d in direct], [5, 1, 2, 3, 4])
+
+    def test_applies_all_formats_after_filter_before_reverse_offset_window(self):
+        data = self._data()
+        expected = [
+            "empty",
+            "one",
+            "three",
+            "two",
+            "five",
+            "four",
+            "nonstring",
+            "missing",
+        ]
+        format_data = {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {"phase": "longphase", "content": "alpha"},
+                {"phase": "x", "content": "beta"},
+                {"phase": "med", "content": "gamma"},
+            ],
+        }
+        for render in (
+            fetch_report.render_report,
+            fetch_report.render_report_text,
+            fetch_report.render_report_html,
+        ):
+            out = render(format_data, sort_discussions="phase-length")
+            positions = [
+                out.index(token) for token in ("beta", "gamma", "alpha")
+            ]
+            self.assertEqual(positions, sorted(positions))
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data,
+                exclude_phase=["x"],
+                sort_discussions="phase-length",
+            )
+        )
+        self.assertEqual(
+            self._contents(parsed), [c for c in expected if c != "three"]
+        )
+        reversed_parsed = json.loads(
+            fetch_report.render_report_json(
+                data,
+                sort_discussions="phase-length",
+                reverse_discussions=True,
+            )
+        )
+        self.assertEqual(
+            self._contents(reversed_parsed), list(reversed(expected))
+        )
+        window = json.loads(
+            fetch_report.render_report_json(
+                data,
+                sort_discussions="phase-length",
+                discussion_offset=2,
+                max_discussions=3,
+            )
+        )
+        self.assertEqual(self._contents(window), expected[2:5])
+        self.assertEqual(window["discussions_total"], 8)
+        self.assertEqual(window["discussions_rendered"], 3)
+        rev_window = json.loads(
+            fetch_report.render_report_json(
+                data,
+                sort_discussions="phase-length",
+                reverse_discussions=True,
+                discussion_offset=1,
+                max_discussions=2,
+            )
+        )
+        self.assertEqual(
+            self._contents(rev_window), list(reversed(expected))[1:3]
+        )
+
+    def test_cli_check_echo_and_invalid_value_error(self):
+        data = self._data()
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "input.json"
+            path.write_text(
+                json.dumps(data, ensure_ascii=False), encoding="utf-8"
+            )
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--format=json",
+                    "--sort-discussions=phase-length",
+                    "--stdout",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            parsed = json.loads(stdout)
+            self.assertEqual(parsed["sort_discussions"], "phase-length")
+            self.assertEqual(self._contents(parsed)[0], "empty")
+
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--sort-discussions",
+                    "phase-length",
+                    "--check",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            self.assertEqual(summary["sort_discussions"], "phase-length")
+            self.assertEqual(summary["discussions_total"], 8)
+
+            for bad in (
+                ["--sort-discussions", "bogus"],
+                ["--sort-discussions=phase_length"],
+            ):
+                rc, stdout, stderr, _ = self._run(
+                    ["--input-json", str(path), "--stdout"] + bad, td
+                )
+                self.assertEqual(rc, 1, bad)
+                lines = stderr.splitlines()
+                self.assertTrue(lines[0].startswith("error: "))
+                for value in (
+                    "original",
+                    "persona",
+                    "phase",
+                    "content-length",
+                    "persona-length",
+                    "phase-length",
+                ):
+                    self.assertIn(value, lines[0])
+                self.assertIn("usage:", stderr)
+
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--stdout",
+                    "--sort-discussions",
+                    "phase-length",
+                    "--sort-discussions=phase-length",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 1)
+            self.assertIn("more than once", stderr.splitlines()[0])
+        for render in (
+            fetch_report.render_report,
+            fetch_report.render_report_text,
+            fetch_report.render_report_html,
+            fetch_report.render_report_json,
+        ):
+            with self.assertRaises(ValueError):
+                render(data, sort_discussions="phase_length")
+        with self.assertRaises(ValueError):
+            fetch_report.validate_sort_discussions("bogus")
+
+    def test_absent_sort_output_unchanged(self):
+        data = self._data()
+        parsed = json.loads(fetch_report.render_report_json(data))
+        self.assertNotIn("sort_discussions", parsed)
+        self.assertEqual(
+            fetch_report.render_report_json(data),
+            fetch_report.render_report_json(data, sort_discussions=None),
+        )
+        for render in (
+            fetch_report.render_report,
+            fetch_report.render_report_text,
+            fetch_report.render_report_html,
+        ):
+            self.assertEqual(
+                render(data), render(data, sort_discussions="original")
+            )
+        self.assertEqual(
+            self._contents(parsed),
+            ["one", "two", "nonstring", "three", "four", "missing", "empty", "five"],
+        )
+
+    def test_usage_and_readme_document_phase_length(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        for doc in (fetch_report.USAGE, readme):
+            for value in (
+                "original",
+                "persona",
+                "phase",
+                "content-length",
+                "persona-length",
+                "phase-length",
+            ):
+                self.assertIn(value, doc)
+            self.assertIn("--sort-discussions VALUE", doc)
+            self.assertIn("--sort-discussions=VALUE", doc)
+        self.assertIn("sort_discussions", readme)
+
+
 class ContentLengthFilterTests(unittest.TestCase):
     _run = OfflineInputTests._run
 
