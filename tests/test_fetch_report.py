@@ -7511,5 +7511,160 @@ class StartsWithFilterTests(unittest.TestCase):
         self.assertIn("phase_starts_with", readme)
 
 
+class EndsWithFilterTests(unittest.TestCase):
+    _run = OfflineInputTests._run
+
+    def _data(self):
+        return StartsWithFilterTests._data(self)
+
+    def _input(self, td, data):
+        return StartsWithFilterTests._input(self, td, data)
+
+    def _contents(self, parsed):
+        return [d["content"] for d in parsed["discussions"]]
+
+    def test_basic_suffix_both_dimensions_all_formats(self):
+        data = self._data()
+        kwargs = {
+            "persona_ends_with": ["lan"],
+            "phase_ends_with": ["ind"],
+        }
+        md = fetch_report.render_report(data, **kwargs)
+        self.assertIn("x-b", md)
+        self.assertNotIn("X-B", md)
+        self.assertNotIn("c-c", md)
+        txt = fetch_report.render_report_text(data, **kwargs)
+        self.assertIn("x-b", txt)
+        self.assertNotIn("X-B", txt)
+        html = fetch_report.render_report_html(data, **kwargs)
+        self.assertIn("x-b", html)
+        self.assertNotIn("X-B", html)
+        parsed = json.loads(fetch_report.render_report_json(data, **kwargs))
+        self.assertEqual(self._contents(parsed), ["x-b"])
+        self.assertEqual(parsed["discussions_total"], 1)
+        self.assertEqual(parsed["persona_ends_with"], ["lan"])
+        self.assertEqual(parsed["phase_ends_with"], ["ind"])
+
+    def test_repeatable_or_within_and_across_dimensions(self):
+        data = self._data()
+        parsed = json.loads(fetch_report.render_report_json(
+            data, persona_ends_with=["lan", "heng"]
+        ))
+        self.assertEqual(
+            self._contents(parsed), ["x-b", "w-r", "missing-ph"]
+        )
+        self.assertEqual(parsed["persona_ends_with"], ["lan", "heng"])
+        self.assertNotIn("phase_ends_with", parsed)
+        parsed = json.loads(fetch_report.render_report_json(
+            data, phase_ends_with=["ind", "ion"]
+        ))
+        self.assertEqual(
+            self._contents(parsed),
+            ["x-b", "X-B", "c-c", "w-r", "missing-p"],
+        )
+        parsed = json.loads(fetch_report.render_report_json(
+            data,
+            persona_ends_with=["lan", "heng"],
+            phase_ends_with=["ind", "ion"],
+        ))
+        self.assertEqual(self._contents(parsed), ["x-b", "w-r"])
+        self.assertEqual(parsed["discussions_total"], 2)
+
+    def test_case_sensitive_and_suffix_not_prefix(self):
+        data = self._data()
+        for kwargs in (
+            {"persona_ends_with": ["LAN"]},
+            {"persona_ends_with": ["xul"]},
+            {"phase_ends_with": ["IND"]},
+            {"phase_ends_with": ["bli"]},
+        ):
+            with self.subTest(kwargs=kwargs):
+                parsed = json.loads(
+                    fetch_report.render_report_json(data, **kwargs)
+                )
+                self.assertEqual(parsed["discussions_total"], 0)
+        parsed = json.loads(fetch_report.render_report_json(
+            data, persona_ends_with=["Lan"]
+        ))
+        self.assertEqual(self._contents(parsed), ["X-B"])
+
+    def test_non_string_and_missing_fields_never_match(self):
+        data = self._data()
+        parsed = json.loads(fetch_report.render_report_json(
+            data, persona_ends_with=["lan"]
+        ))
+        self.assertEqual(
+            self._contents(parsed), ["x-b", "missing-ph"]
+        )
+        parsed = json.loads(fetch_report.render_report_json(
+            data,
+            persona_ends_with=["lan"],
+            phase_ends_with=["ind"],
+        ))
+        self.assertEqual(self._contents(parsed), ["x-b"])
+
+    def test_combination_with_starts_with_and_contains(self):
+        data = self._data()
+        parsed = json.loads(fetch_report.render_report_json(
+            data,
+            persona_starts_with=["xul"],
+            persona_ends_with=["lan"],
+            phase_contains=["lin"],
+        ))
+        self.assertEqual(self._contents(parsed), ["x-b"])
+
+    def test_cli_forms_and_check_echo(self):
+        data = self._data()
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json", str(path), "--check",
+                    "--persona-ends-with", "lan",
+                    "--phase-ends-with=ind",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            self.assertEqual(summary["persona_ends_with"], ["lan"])
+            self.assertEqual(summary["phase_ends_with"], ["ind"])
+            self.assertEqual(summary["discussions_total"], 1)
+
+    def test_empty_value_usage_error(self):
+        data = self._data()
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            for flag in ("--persona-ends-with=", "--phase-ends-with="):
+                rc, stdout, stderr, _ = self._run(
+                    ["--input-json", str(path), "--check", flag], td
+                )
+                self.assertEqual(rc, 1)
+                self.assertIn("requires a value", stderr)
+        with self.assertRaises(Exception):
+            fetch_report.render_report_json(
+                data, persona_ends_with=[""]
+            )
+
+    def test_unset_output_unchanged_and_no_echo(self):
+        data = self._data()
+        parsed = json.loads(fetch_report.render_report_json(data))
+        self.assertNotIn("persona_ends_with", parsed)
+        self.assertNotIn("phase_ends_with", parsed)
+
+    def test_usage_and_readme_document_ends_with(self):
+        self.assertIn("--persona-ends-with TEXT", fetch_report.USAGE)
+        self.assertIn("--persona-ends-with=TEXT", fetch_report.USAGE)
+        self.assertIn("--phase-ends-with TEXT", fetch_report.USAGE)
+        self.assertIn("--phase-ends-with=TEXT", fetch_report.USAGE)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("--persona-ends-with TEXT", readme)
+        self.assertIn("--persona-ends-with=TEXT", readme)
+        self.assertIn("--phase-ends-with TEXT", readme)
+        self.assertIn("--phase-ends-with=TEXT", readme)
+        self.assertIn("persona_ends_with", readme)
+        self.assertIn("phase_ends_with", readme)
+
+
 if __name__ == "__main__":
     unittest.main()
