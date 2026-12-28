@@ -469,6 +469,7 @@ SORT_DISCUSSIONS_VALUES = (
     "original",
     "persona",
     "phase",
+    "content",
     "content-length",
     "persona-length",
     "phase-length",
@@ -481,7 +482,7 @@ def validate_sort_discussions(value):
         return None
     if value not in SORT_DISCUSSIONS_VALUES:
         raise ValueError(
-            "sort_discussions must be original, persona, phase, content-length, persona-length, or phase-length"
+            "sort_discussions must be original, persona, phase, content, content-length, persona-length, or phase-length"
         )
     return value
 
@@ -536,12 +537,13 @@ def _dedupe_discussions(discussions, dedupe_discussions):
 
 
 def _sort_discussions(discussions, sort_discussions):
-    """Stable-sort by raw persona/phase or content/persona/phase length; non-strings last.
+    """Stable-sort by raw persona/phase/content or their lengths; non-strings last.
 
-    "original" (and None) keeps the existing order. "content-length",
-    "persona-length", and "phase-length" sort by ascending length of the raw
-    content, persona, or phase string respectively. Sorting is stable, so
-    equal keys and non-string entries keep their relative order.
+    "original" (and None) keeps the existing order. "persona", "phase", and
+    "content" sort by ascending raw string value (case-sensitive).
+    "content-length", "persona-length", and "phase-length" sort by ascending
+    length of the raw content, persona, or phase string respectively. Sorting
+    is stable, so equal keys and non-string entries keep their relative order.
     """
     if sort_discussions in (None, "original"):
         return discussions
@@ -2146,12 +2148,12 @@ options:
                        --exclude-phase=VALUE); applied after include
                        filters and before --max-discussions
   --sort-discussions VALUE
-                       order discussions by raw persona, raw phase,
-                       content length, persona length, or phase length
-                       (original, persona, phase, content-length,
-                       persona-length, or phase-length; stable,
-                       non-string values last; applied after filters and
-                       before --max-discussions; also accepts
+                       order discussions by raw persona, raw phase, raw
+                       content, content length, persona length, or phase
+                       length (original, persona, phase, content,
+                       content-length, persona-length, or phase-length;
+                       stable, non-string values last; applied after
+                       filters and before --max-discussions; also accepts
                        --sort-discussions=VALUE)
   --search TEXT        only render discussions where TEXT occurs
                        (case-insensitive substring) in the raw persona,
@@ -2666,7 +2668,7 @@ def _parse_args(args):
                 raise ValueError("--sort-discussions specified more than once")
             if args[i + 1] not in SORT_DISCUSSIONS_VALUES:
                 raise ValueError(
-                    "--sort-discussions must be original, persona, phase, content-length, persona-length, or phase-length"
+                    "--sort-discussions must be original, persona, phase, content, content-length, persona-length, or phase-length"
                 )
             sort_discussions = args[i + 1]
             i += 2
@@ -2678,7 +2680,7 @@ def _parse_args(args):
                 raise ValueError("--sort-discussions requires a value")
             if value not in SORT_DISCUSSIONS_VALUES:
                 raise ValueError(
-                    "--sort-discussions must be original, persona, phase, content-length, persona-length, or phase-length"
+                    "--sort-discussions must be original, persona, phase, content, content-length, persona-length, or phase-length"
                 )
             sort_discussions = value
             i += 1
