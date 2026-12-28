@@ -592,6 +592,8 @@ def _filter_discussions(
     phase_ends_with=None,
     exclude_persona_starts_with=None,
     exclude_phase_starts_with=None,
+    exclude_persona_ends_with=None,
+    exclude_phase_ends_with=None,
 ):
     """Return discussions matching exact raw persona/phase values.
 
@@ -613,7 +615,9 @@ def _filter_discussions(
     matches); missing or non-string fields never match.
     Ends-with values are case-sensitive literal suffixes OR-ed within a
     dimension and AND-ed across dimensions; missing or non-string fields
-    never match when set.
+    never match when set. Exclude-ends-with values are case-sensitive
+    literal suffixes OR-ed within a dimension and across dimensions (drop if
+    either dimension matches); missing or non-string fields never match.
     """
     if (
         persona is None
@@ -638,6 +642,8 @@ def _filter_discussions(
         and phase_ends_with is None
         and exclude_persona_starts_with is None
         and exclude_phase_starts_with is None
+        and exclude_persona_ends_with is None
+        and exclude_phase_ends_with is None
     ):
         return discussions
     persona_values = set(persona) if persona is not None else None
@@ -732,6 +738,20 @@ def _filter_discussions(
             if isinstance(raw_phase, str) and any(
                 raw_phase.startswith(term)
                 for term in exclude_phase_starts_with
+            ):
+                continue
+        if exclude_persona_ends_with is not None:
+            raw_persona = d.get("persona")
+            if isinstance(raw_persona, str) and any(
+                raw_persona.endswith(term)
+                for term in exclude_persona_ends_with
+            ):
+                continue
+        if exclude_phase_ends_with is not None:
+            raw_phase = d.get("phase")
+            if isinstance(raw_phase, str) and any(
+                raw_phase.endswith(term)
+                for term in exclude_phase_ends_with
             ):
                 continue
         if exclude_persona_values is not None:
@@ -851,6 +871,8 @@ def render_report(
     phase_starts_with=None,
     persona_ends_with=None,
     phase_ends_with=None,
+    exclude_persona_ends_with=None,
+    exclude_phase_ends_with=None,
 ) -> str:
     """Validate an API payload and render it as report.md text."""
     max_discussions = validate_max_discussions(max_discussions)
@@ -874,6 +896,12 @@ def render_report(
     )
     exclude_phase_starts_with = validate_filter_values(
         exclude_phase_starts_with, "exclude_phase_starts_with"
+    )
+    exclude_persona_ends_with = validate_filter_values(
+        exclude_persona_ends_with, "exclude_persona_ends_with"
+    )
+    exclude_phase_ends_with = validate_filter_values(
+        exclude_phase_ends_with, "exclude_phase_ends_with"
     )
     persona_starts_with = validate_filter_values(
         persona_starts_with, "persona_starts_with"
@@ -936,6 +964,8 @@ def render_report(
                 phase_ends_with,
                 exclude_persona_starts_with,
                 exclude_phase_starts_with,
+                exclude_persona_ends_with,
+                exclude_phase_ends_with,
             ),
             dedupe_discussions,
         ),
@@ -1043,6 +1073,8 @@ def render_report_text(
     phase_starts_with=None,
     persona_ends_with=None,
     phase_ends_with=None,
+    exclude_persona_ends_with=None,
+    exclude_phase_ends_with=None,
 ) -> str:
     """Validate an API payload and render it as plain text."""
     max_discussions = validate_max_discussions(max_discussions)
@@ -1066,6 +1098,12 @@ def render_report_text(
     )
     exclude_phase_starts_with = validate_filter_values(
         exclude_phase_starts_with, "exclude_phase_starts_with"
+    )
+    exclude_persona_ends_with = validate_filter_values(
+        exclude_persona_ends_with, "exclude_persona_ends_with"
+    )
+    exclude_phase_ends_with = validate_filter_values(
+        exclude_phase_ends_with, "exclude_phase_ends_with"
     )
     persona_starts_with = validate_filter_values(
         persona_starts_with, "persona_starts_with"
@@ -1128,6 +1166,8 @@ def render_report_text(
                 phase_ends_with,
                 exclude_persona_starts_with,
                 exclude_phase_starts_with,
+                exclude_persona_ends_with,
+                exclude_phase_ends_with,
             ),
             dedupe_discussions,
         ),
@@ -1246,6 +1286,8 @@ def render_report_html(
     phase_starts_with=None,
     persona_ends_with=None,
     phase_ends_with=None,
+    exclude_persona_ends_with=None,
+    exclude_phase_ends_with=None,
 ) -> str:
     """Validate an API payload and render it as a standalone HTML5 document."""
     max_discussions = validate_max_discussions(max_discussions)
@@ -1269,6 +1311,12 @@ def render_report_html(
     )
     exclude_phase_starts_with = validate_filter_values(
         exclude_phase_starts_with, "exclude_phase_starts_with"
+    )
+    exclude_persona_ends_with = validate_filter_values(
+        exclude_persona_ends_with, "exclude_persona_ends_with"
+    )
+    exclude_phase_ends_with = validate_filter_values(
+        exclude_phase_ends_with, "exclude_phase_ends_with"
     )
     persona_starts_with = validate_filter_values(
         persona_starts_with, "persona_starts_with"
@@ -1331,6 +1379,8 @@ def render_report_html(
                 phase_ends_with,
                 exclude_persona_starts_with,
                 exclude_phase_starts_with,
+                exclude_persona_ends_with,
+                exclude_phase_ends_with,
             ),
             dedupe_discussions,
         ),
@@ -1482,6 +1532,8 @@ def render_report_json(
     phase_starts_with=None,
     persona_ends_with=None,
     phase_ends_with=None,
+    exclude_persona_ends_with=None,
+    exclude_phase_ends_with=None,
 ) -> str:
     """Validate an API payload and render it as a JSON document."""
     max_discussions = validate_max_discussions(max_discussions)
@@ -1505,6 +1557,12 @@ def render_report_json(
     )
     exclude_phase_starts_with = validate_filter_values(
         exclude_phase_starts_with, "exclude_phase_starts_with"
+    )
+    exclude_persona_ends_with = validate_filter_values(
+        exclude_persona_ends_with, "exclude_persona_ends_with"
+    )
+    exclude_phase_ends_with = validate_filter_values(
+        exclude_phase_ends_with, "exclude_phase_ends_with"
     )
     persona_starts_with = validate_filter_values(
         persona_starts_with, "persona_starts_with"
@@ -1573,6 +1631,8 @@ def render_report_json(
                 phase_ends_with,
                 exclude_persona_starts_with,
                 exclude_phase_starts_with,
+                exclude_persona_ends_with,
+                exclude_phase_ends_with,
             ),
             dedupe_discussions,
         ),
@@ -1627,6 +1687,10 @@ def render_report_json(
         report["exclude_persona_starts_with"] = exclude_persona_starts_with
     if exclude_phase_starts_with is not None:
         report["exclude_phase_starts_with"] = exclude_phase_starts_with
+    if exclude_persona_ends_with is not None:
+        report["exclude_persona_ends_with"] = exclude_persona_ends_with
+    if exclude_phase_ends_with is not None:
+        report["exclude_phase_ends_with"] = exclude_phase_ends_with
     if persona_starts_with is not None:
         report["persona_starts_with"] = persona_starts_with
     if phase_starts_with is not None:
@@ -1698,6 +1762,8 @@ def summarize_report(
     phase_starts_with=None,
     persona_ends_with=None,
     phase_ends_with=None,
+    exclude_persona_ends_with=None,
+    exclude_phase_ends_with=None,
 ) -> dict:
     """Machine-readable summary of a successfully rendered report.
 
@@ -1726,6 +1792,12 @@ def summarize_report(
     )
     exclude_phase_starts_with = validate_filter_values(
         exclude_phase_starts_with, "exclude_phase_starts_with"
+    )
+    exclude_persona_ends_with = validate_filter_values(
+        exclude_persona_ends_with, "exclude_persona_ends_with"
+    )
+    exclude_phase_ends_with = validate_filter_values(
+        exclude_phase_ends_with, "exclude_phase_ends_with"
     )
     persona_starts_with = validate_filter_values(
         persona_starts_with, "persona_starts_with"
@@ -1799,6 +1871,8 @@ def summarize_report(
                 phase_ends_with,
                 exclude_persona_starts_with,
                 exclude_phase_starts_with,
+                exclude_persona_ends_with,
+                exclude_phase_ends_with,
             ),
             dedupe_discussions,
         ),
@@ -1832,6 +1906,10 @@ def summarize_report(
         summary["exclude_persona_starts_with"] = exclude_persona_starts_with
     if exclude_phase_starts_with is not None:
         summary["exclude_phase_starts_with"] = exclude_phase_starts_with
+    if exclude_persona_ends_with is not None:
+        summary["exclude_persona_ends_with"] = exclude_persona_ends_with
+    if exclude_phase_ends_with is not None:
+        summary["exclude_phase_ends_with"] = exclude_phase_ends_with
     if persona_starts_with is not None:
         summary["persona_starts_with"] = persona_starts_with
     if phase_starts_with is not None:
@@ -2033,6 +2111,26 @@ options:
                        filters using OR and with the other filters before
                        dedupe, sorting, reversal, offset and
                        --max-discussions
+  --exclude-persona-ends-with TEXT
+                       exclude discussions whose raw persona ends with TEXT
+                       as a case-sensitive literal suffix (repeatable;
+                       multiple values are OR-ed, any match excludes; missing
+                       or non-string persona never matches; also accepts
+                       --exclude-persona-ends-with=TEXT); combines with
+                       --exclude-phase-ends-with and the other exclude
+                       filters using OR and with the other filters before
+                       dedupe, sorting, reversal, offset and
+                       --max-discussions
+  --exclude-phase-ends-with TEXT
+                       exclude discussions whose raw phase ends with TEXT
+                       as a case-sensitive literal suffix (repeatable;
+                       multiple values are OR-ed, any match excludes; missing
+                       or non-string phase never matches; also accepts
+                       --exclude-phase-ends-with=TEXT); combines with
+                       --exclude-persona-ends-with and the other exclude
+                       filters using OR and with the other filters before
+                       dedupe, sorting, reversal, offset and
+                       --max-discussions
   --exclude-persona VALUE
                        exclude discussions whose raw persona exactly equals
                        VALUE (repeatable; multiple values are OR-ed;
@@ -2180,6 +2278,8 @@ def _parse_args(args):
     exclude_phase_contains_filter = []
     exclude_persona_starts_with_filter = []
     exclude_phase_starts_with_filter = []
+    exclude_persona_ends_with_filter = []
+    exclude_phase_ends_with_filter = []
     exclude_persona_filter = []
     exclude_phase_filter = []
     sort_discussions = None
@@ -2486,6 +2586,44 @@ def _parse_args(args):
                     "--exclude-phase-starts-with requires a value"
                 )
             exclude_phase_starts_with_filter.append(value)
+            i += 1
+        elif arg == "--exclude-persona-ends-with":
+            if (
+                i + 1 >= len(args)
+                or not args[i + 1]
+                or args[i + 1].startswith("--")
+            ):
+                raise ValueError(
+                    "--exclude-persona-ends-with requires a value"
+                )
+            exclude_persona_ends_with_filter.append(args[i + 1])
+            i += 2
+        elif arg.startswith("--exclude-persona-ends-with="):
+            value = arg.split("=", 1)[1]
+            if not value:
+                raise ValueError(
+                    "--exclude-persona-ends-with requires a value"
+                )
+            exclude_persona_ends_with_filter.append(value)
+            i += 1
+        elif arg == "--exclude-phase-ends-with":
+            if (
+                i + 1 >= len(args)
+                or not args[i + 1]
+                or args[i + 1].startswith("--")
+            ):
+                raise ValueError(
+                    "--exclude-phase-ends-with requires a value"
+                )
+            exclude_phase_ends_with_filter.append(args[i + 1])
+            i += 2
+        elif arg.startswith("--exclude-phase-ends-with="):
+            value = arg.split("=", 1)[1]
+            if not value:
+                raise ValueError(
+                    "--exclude-phase-ends-with requires a value"
+                )
+            exclude_phase_ends_with_filter.append(value)
             i += 1
         elif arg == "--exclude-persona":
             if (
@@ -2965,6 +3103,8 @@ def _parse_args(args):
         exclude_phase_contains_filter or None,
         exclude_persona_starts_with_filter or None,
         exclude_phase_starts_with_filter or None,
+        exclude_persona_ends_with_filter or None,
+        exclude_phase_ends_with_filter or None,
     )
 
 
@@ -3008,6 +3148,8 @@ def main(argv=None) -> int:
             requested_exclude_phase_contains,
             requested_exclude_persona_starts_with,
             requested_exclude_phase_starts_with,
+            requested_exclude_persona_ends_with,
+            requested_exclude_phase_ends_with,
         ) = _parse_args(args)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -3086,6 +3228,12 @@ def main(argv=None) -> int:
                 exclude_phase_starts_with=(
                     requested_exclude_phase_starts_with
                 ),
+                exclude_persona_ends_with=(
+                    requested_exclude_persona_ends_with
+                ),
+                exclude_phase_ends_with=(
+                    requested_exclude_phase_ends_with
+                ),
             )
         elif fmt == "txt":
             report = render_report_text(
@@ -3123,6 +3271,12 @@ def main(argv=None) -> int:
                 exclude_phase_starts_with=(
                     requested_exclude_phase_starts_with
                 ),
+                exclude_persona_ends_with=(
+                    requested_exclude_persona_ends_with
+                ),
+                exclude_phase_ends_with=(
+                    requested_exclude_phase_ends_with
+                ),
             )
         elif fmt == "json":
             report = render_report_json(
@@ -3158,6 +3312,12 @@ def main(argv=None) -> int:
                 ),
                 exclude_phase_starts_with=(
                     requested_exclude_phase_starts_with
+                ),
+                exclude_persona_ends_with=(
+                    requested_exclude_persona_ends_with
+                ),
+                exclude_phase_ends_with=(
+                    requested_exclude_phase_ends_with
                 ),
             )
         else:
@@ -3196,6 +3356,12 @@ def main(argv=None) -> int:
                 exclude_phase_starts_with=(
                     requested_exclude_phase_starts_with
                 ),
+                exclude_persona_ends_with=(
+                    requested_exclude_persona_ends_with
+                ),
+                exclude_phase_ends_with=(
+                    requested_exclude_phase_ends_with
+                ),
             )
         if check:
             summary = summarize_report(
@@ -3233,6 +3399,12 @@ def main(argv=None) -> int:
                 ),
                 exclude_phase_starts_with=(
                     requested_exclude_phase_starts_with
+                ),
+                exclude_persona_ends_with=(
+                    requested_exclude_persona_ends_with
+                ),
+                exclude_phase_ends_with=(
+                    requested_exclude_phase_ends_with
                 ),
             )
             print(json.dumps(summary, sort_keys=True))

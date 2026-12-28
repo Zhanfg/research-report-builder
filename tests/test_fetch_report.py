@@ -8090,5 +8090,454 @@ class EndsWithFilterTests(unittest.TestCase):
         self.assertIn("phase_ends_with", readme)
 
 
+class ExcludeEndsWithFilterTests(unittest.TestCase):
+    _run = OfflineInputTests._run
+
+    def _data(self):
+        return {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {"persona": "xulan", "phase": "blind", "content": "x-b"},
+                {"persona": "XuLan", "phase": "Blind", "content": "X-B"},
+                {"persona": "chengli", "phase": "collision", "content": "c-c"},
+                {"persona": "wenzheng", "phase": "resolution", "content": "w-r"},
+                {"persona": 123, "phase": None, "content": "bad"},
+                {"phase": "blind", "content": "missing-p"},
+                {"persona": "xulan", "content": "missing-ph"},
+            ],
+        }
+
+    def _input(self, td, data):
+        path = Path(td) / "input.json"
+        path.write_text(
+            json.dumps(data, ensure_ascii=False), encoding="utf-8"
+        )
+        return path
+
+    def _contents(self, parsed):
+        return [d["content"] for d in parsed["discussions"]]
+
+    def test_basic_exclusion_both_dimensions_and_or_combine(self):
+        data = self._data()
+        parsed = json.loads(fetch_report.render_report_json(
+            data, exclude_persona_ends_with=["lan"]))
+        self.assertEqual(
+            self._contents(parsed),
+            ["X-B", "c-c", "w-r", "bad", "missing-p"],
+        )
+        self.assertEqual(parsed["discussions_total"], 5)
+        self.assertEqual(
+            parsed["exclude_persona_ends_with"], ["lan"]
+        )
+        self.assertNotIn("exclude_phase_ends_with", parsed)
+
+        parsed = json.loads(fetch_report.render_report_json(
+            data, exclude_phase_ends_with=["blind"]))
+        self.assertEqual(
+            self._contents(parsed),
+            ["X-B", "c-c", "w-r", "bad", "missing-ph"],
+        )
+        self.assertEqual(parsed["exclude_phase_ends_with"], ["blind"])
+        self.assertNotIn("exclude_persona_ends_with", parsed)
+
+        parsed = json.loads(fetch_report.render_report_json(
+            data,
+            exclude_persona_ends_with=["lan"],
+            exclude_phase_ends_with=["blind"],
+        ))
+        self.assertEqual(
+            self._contents(parsed), ["X-B", "c-c", "w-r", "bad"]
+        )
+        self.assertEqual(parsed["discussions_total"], 4)
+        self.assertEqual(
+            parsed["exclude_persona_ends_with"], ["lan"]
+        )
+        self.assertEqual(parsed["exclude_phase_ends_with"], ["blind"])
+
+    def test_repeatable_or_within_and_across_dimensions(self):
+        data = self._data()
+        parsed = json.loads(fetch_report.render_report_json(
+            data, exclude_persona_ends_with=["lan", "eng"]))
+        self.assertEqual(
+            self._contents(parsed),
+            ["X-B", "c-c", "bad", "missing-p"],
+        )
+        self.assertEqual(
+            parsed["exclude_persona_ends_with"], ["lan", "eng"]
+        )
+
+        parsed = json.loads(fetch_report.render_report_json(
+            data, exclude_phase_ends_with=["blind", "ion"]))
+        self.assertEqual(
+            self._contents(parsed),
+            ["X-B", "bad", "missing-ph"],
+        )
+        self.assertEqual(
+            parsed["exclude_phase_ends_with"], ["blind", "ion"]
+        )
+
+        parsed = json.loads(fetch_report.render_report_json(
+            data,
+            exclude_persona_ends_with=["eng"],
+            exclude_phase_ends_with=["blind", "ion"],
+        ))
+        self.assertEqual(
+            self._contents(parsed), ["X-B", "bad", "missing-ph"]
+        )
+
+    def test_case_sensitive_and_suffix_not_prefix(self):
+        data = self._data()
+        parsed = json.loads(fetch_report.render_report_json(
+            data, exclude_persona_ends_with=["Lan"]))
+        kept = set(self._contents(parsed))
+        self.assertIn("x-b", kept)
+        self.assertNotIn("X-B", kept)
+        self.assertIn("c-c", kept)
+        self.assertEqual(parsed["discussions_total"], 6)
+
+        for kwargs in (
+            {"exclude_persona_ends_with": ["LAN"]},
+            {"exclude_persona_ends_with": ["xul"]},
+            {"exclude_phase_ends_with": ["IND"]},
+            {"exclude_phase_ends_with": ["bli"]},
+        ):
+            with self.subTest(kwargs=kwargs):
+                parsed = json.loads(fetch_report.render_report_json(
+                    data, **kwargs))
+                self.assertEqual(parsed["discussions_total"], 7)
+
+        parsed = json.loads(fetch_report.render_report_json(
+            data, exclude_phase_ends_with=["Blind"]))
+        self.assertEqual(parsed["discussions_total"], 6)
+        self.assertNotIn("X-B", self._contents(parsed))
+
+    def test_non_string_and_missing_fields_kept(self):
+        data = self._data()
+        parsed = json.loads(fetch_report.render_report_json(
+            data, exclude_persona_ends_with=["1"]))
+        self.assertEqual(parsed["discussions_total"], 7)
+        self.assertIn("bad", self._contents(parsed))
+
+        parsed = json.loads(fetch_report.render_report_json(
+            data, exclude_phase_ends_with=["N"]))
+        self.assertEqual(parsed["discussions_total"], 7)
+        self.assertIn("bad", self._contents(parsed))
+
+        parsed = json.loads(fetch_report.render_report_json(
+            data, exclude_persona_ends_with=["lan"]))
+        self.assertIn("bad", self._contents(parsed))
+        self.assertIn("missing-p", self._contents(parsed))
+
+        parsed = json.loads(fetch_report.render_report_json(
+            data, exclude_phase_ends_with=["blind"]))
+        self.assertIn("bad", self._contents(parsed))
+        self.assertIn("missing-ph", self._contents(parsed))
+
+    def test_combined_with_persona_ends_with_and_search(self):
+        data = self._data()
+        kwargs = {
+            "persona_ends_with": ["lan", "eng"],
+            "search": ["-"],
+            "exclude_phase_ends_with": ["ion"],
+        }
+        parsed = json.loads(fetch_report.render_report_json(data, **kwargs))
+        self.assertEqual(self._contents(parsed), ["x-b", "missing-ph"])
+        self.assertEqual(parsed["exclude_phase_ends_with"], ["ion"])
+        self.assertNotIn("exclude_persona_ends_with", parsed)
+
+        kwargs["exclude_persona_ends_with"] = ["lan"]
+        parsed = json.loads(fetch_report.render_report_json(data, **kwargs))
+        self.assertEqual(self._contents(parsed), [])
+        self.assertEqual(parsed["discussions_total"], 0)
+
+        parsed = json.loads(fetch_report.render_report_json(
+            data,
+            persona_ends_with=["lan", "eng"],
+            exclude_persona_ends_with=["lan", "eng"],
+        ))
+        self.assertEqual(parsed["discussions_total"], 0)
+
+        parsed = json.loads(fetch_report.render_report_json(
+            data,
+            persona_ends_with=["lan", "eng"],
+            exclude_persona_ends_with=["eng"],
+        ))
+        self.assertEqual(
+            self._contents(parsed), ["x-b", "missing-ph"]
+        )
+        self.assertEqual(parsed["discussions_total"], 2)
+
+        parsed = json.loads(fetch_report.render_report_json(
+            data,
+            phase_ends_with=["blind", "ion"],
+            exclude_persona_ends_with=["lan"],
+        ))
+        self.assertEqual(
+            self._contents(parsed), ["c-c", "w-r", "missing-p"]
+        )
+
+    def test_applied_before_dedupe_sort_reverse_offset_and_max(self):
+        data = {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {"persona": "xulan", "phase": "blind", "content": "bb"},
+                {"persona": "xulan", "phase": "blind", "content": "bb"},
+                {"persona": "chengli", "phase": "blind", "content": "zzz"},
+                {"persona": "xulan", "phase": "collision", "content": "yy"},
+                {"persona": "xulan", "phase": "blind", "content": "a"},
+            ],
+        }
+        kwargs = {
+            "exclude_persona_ends_with": ["gli"],
+            "exclude_phase_ends_with": ["sion"],
+            "dedupe_discussions": True,
+            "sort_discussions": "content-length",
+            "reverse_discussions": True,
+            "discussion_offset": 1,
+            "max_discussions": 1,
+        }
+        parsed = json.loads(fetch_report.render_report_json(data, **kwargs))
+        self.assertEqual(self._contents(parsed), ["a"])
+        self.assertEqual(parsed["discussions_total"], 2)
+        self.assertEqual(parsed["discussions_rendered"], 1)
+        self.assertEqual(
+            parsed["exclude_persona_ends_with"], ["gli"]
+        )
+        self.assertEqual(parsed["exclude_phase_ends_with"], ["sion"])
+
+        report = fetch_report.render_report(data, **kwargs)
+        self.assertIn("a", report)
+        self.assertNotIn("bb", report)
+        self.assertNotIn("zzz", report)
+        self.assertNotIn("yy", report)
+        self.assertIn("（另有 1 条记录未渲染）", report)
+        for render in (
+            fetch_report.render_report_text,
+            fetch_report.render_report_html,
+        ):
+            out = render(data, **kwargs)
+            self.assertIn("a", out)
+            self.assertNotIn("bb", out)
+            self.assertIn("（另有 1 条记录未渲染）", out)
+
+        summary = fetch_report.summarize_report(data, report, **kwargs)
+        self.assertEqual(summary["discussions_total"], 2)
+        self.assertEqual(summary["discussions_rendered"], 1)
+        self.assertEqual(
+            summary["exclude_persona_ends_with"], ["gli"]
+        )
+        self.assertEqual(summary["exclude_phase_ends_with"], ["sion"])
+
+    def test_cli_equals_form_all_formats_json_and_check_echo(self):
+        data = self._data()
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            kwargs = {
+                "exclude_persona_ends_with": ["lan", "eng"],
+                "exclude_phase_ends_with": ["sion"],
+            }
+            expected = {
+                "md": fetch_report.render_report(data, **kwargs),
+                "txt": fetch_report.render_report_text(data, **kwargs),
+                "html": fetch_report.render_report_html(data, **kwargs),
+                "json": fetch_report.render_report_json(data, **kwargs),
+            }
+            args = [
+                "--input-json",
+                str(path),
+                "--stdout",
+                "--exclude-persona-ends-with=lan",
+                "--exclude-persona-ends-with",
+                "eng",
+                "--exclude-phase-ends-with=sion",
+            ]
+            for fmt, exp in expected.items():
+                with self.subTest(fmt=fmt):
+                    rc, stdout, stderr, _ = self._run(
+                        args + ["--format", fmt], td
+                    )
+                    self.assertEqual(rc, 0, stderr)
+                    self.assertEqual(stdout, exp.rstrip("\n") + "\n")
+
+            parsed = json.loads(expected["json"])
+            self.assertEqual(
+                parsed["exclude_persona_ends_with"], ["lan", "eng"]
+            )
+            self.assertEqual(
+                parsed["exclude_phase_ends_with"], ["sion"]
+            )
+
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json", str(path), "--check",
+                    "--exclude-persona-ends-with=lan",
+                    "--exclude-phase-ends-with", "blind",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            self.assertEqual(
+                summary["exclude_persona_ends_with"], ["lan"]
+            )
+            self.assertEqual(
+                summary["exclude_phase_ends_with"], ["blind"]
+            )
+            self.assertEqual(summary["discussions_total"], 4)
+            self.assertFalse((Path(td) / "report.md").exists())
+
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json", str(path), "--check",
+                    "--persona-ends-with", "lan",
+                    "--exclude-persona-ends-with=nope",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            self.assertEqual(summary["persona_ends_with"], ["lan"])
+            self.assertEqual(
+                summary["exclude_persona_ends_with"], ["nope"]
+            )
+            self.assertEqual(summary["discussions_total"], 2)
+
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--check"], td
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            self.assertNotIn("exclude_persona_ends_with", summary)
+            self.assertNotIn("exclude_phase_ends_with", summary)
+
+    def test_echo_only_when_set_and_unset_unchanged(self):
+        data = self._data()
+        parsed = json.loads(fetch_report.render_report_json(
+            data, exclude_persona_ends_with=["lan"]))
+        self.assertEqual(
+            parsed["exclude_persona_ends_with"], ["lan"]
+        )
+        self.assertNotIn("exclude_phase_ends_with", parsed)
+        parsed = json.loads(fetch_report.render_report_json(
+            data, exclude_phase_ends_with=["blind"]))
+        self.assertEqual(parsed["exclude_phase_ends_with"], ["blind"])
+        self.assertNotIn("exclude_persona_ends_with", parsed)
+
+        for render in (
+            fetch_report.render_report,
+            fetch_report.render_report_text,
+            fetch_report.render_report_html,
+            fetch_report.render_report_json,
+        ):
+            with self.subTest(render=render.__name__):
+                self.assertEqual(
+                    render(data),
+                    render(
+                        data,
+                        exclude_persona_ends_with=None,
+                        exclude_phase_ends_with=None,
+                    ),
+                )
+        parsed = json.loads(fetch_report.render_report_json(data))
+        self.assertNotIn("exclude_persona_ends_with", parsed)
+        self.assertNotIn("exclude_phase_ends_with", parsed)
+        summary = fetch_report.summarize_report(
+            data, fetch_report.render_report(data)
+        )
+        self.assertNotIn("exclude_persona_ends_with", summary)
+        self.assertNotIn("exclude_phase_ends_with", summary)
+        self.assertEqual(summary["discussions_total"], 7)
+
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--check"], td
+            )
+            self.assertEqual(rc, 0, stderr)
+            self.assertEqual(json.loads(stdout), summary)
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--format=json", "--stdout"], td
+            )
+            self.assertEqual(rc, 0, stderr)
+            self.assertEqual(
+                stdout,
+                fetch_report.render_report_json(data).rstrip("\n") + "\n",
+            )
+
+    def test_empty_missing_and_invalid_values_error_naming_flag(self):
+        data = self._data()
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            for flag in (
+                "--exclude-persona-ends-with",
+                "--exclude-phase-ends-with",
+            ):
+                cases = [
+                    [flag],
+                    [flag, ""],
+                    [flag + "="],
+                    [flag, "--toc"],
+                ]
+                for extra in cases:
+                    with self.subTest(extra=extra):
+                        rc, stdout, stderr, _ = self._run(
+                            ["--input-json", str(path), *extra], td
+                        )
+                        self.assertEqual(rc, 1)
+                        self.assertEqual(stdout, "")
+                        lines = stderr.splitlines()
+                        self.assertTrue(lines[0].startswith("error: "))
+                        self.assertIn(flag, lines[0])
+                        self.assertIn("requires a value", lines[0])
+                        self.assertIn("usage:", stderr)
+                        self.assertNotIn("Traceback", stderr)
+                        self.assertFalse((Path(td) / "report.md").exists())
+
+    def test_function_layer_rejects_invalid_values(self):
+        data = self._data()
+        for fn in (
+            fetch_report.render_report,
+            fetch_report.render_report_text,
+            fetch_report.render_report_html,
+            fetch_report.render_report_json,
+        ):
+            for name in (
+                "exclude_persona_ends_with",
+                "exclude_phase_ends_with",
+            ):
+                for bad in ("lan", [], [""], [1], [None], 5, {"lan"}):
+                    with self.subTest(fn=fn.__name__, name=name, bad=bad):
+                        with self.assertRaises(ValueError):
+                            fn(data, **{name: bad})
+        report = fetch_report.render_report(data)
+        for name in (
+            "exclude_persona_ends_with",
+            "exclude_phase_ends_with",
+        ):
+            for bad in ("lan", [], [""], [1], [None], 5, {"lan"}):
+                with self.subTest(fn="summarize_report", name=name, bad=bad):
+                    with self.assertRaises(ValueError):
+                        fetch_report.summarize_report(
+                            data, report, **{name: bad}
+                        )
+
+    def test_usage_and_readme_document_exclude_ends_with(self):
+        for text in (fetch_report.USAGE,):
+            self.assertIn("--exclude-persona-ends-with TEXT", text)
+            self.assertIn("--exclude-persona-ends-with=TEXT", text)
+            self.assertIn("--exclude-phase-ends-with TEXT", text)
+            self.assertIn("--exclude-phase-ends-with=TEXT", text)
+            self.assertIn("case-sensitive", text)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("--exclude-persona-ends-with TEXT", readme)
+        self.assertIn("--exclude-persona-ends-with=TEXT", readme)
+        self.assertIn("--exclude-phase-ends-with TEXT", readme)
+        self.assertIn("--exclude-phase-ends-with=TEXT", readme)
+        self.assertIn("exclude_persona_ends_with", readme)
+        self.assertIn("exclude_phase_ends_with", readme)
+
+
 if __name__ == "__main__":
     unittest.main()
