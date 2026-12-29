@@ -592,6 +592,8 @@ def _filter_discussions(
     content_starts_with=None,
     content_ends_with=None,
     exclude_content_contains=None,
+    exclude_content_starts_with=None,
+    exclude_content_ends_with=None,
     persona_starts_with=None,
     phase_starts_with=None,
     persona_ends_with=None,
@@ -616,8 +618,11 @@ def _filter_discussions(
     missing or non-string fields never match. Content-contains and
     exclude-content-contains apply the same case-sensitive substring matching
     to the content field only, OR-ed across values; missing or non-string
-    content never matches and is never excluded. Content-starts-with and
-    content-ends-with apply the same case-sensitive prefix/suffix matching to
+    content never matches and is never excluded. Exclude-content-starts-with
+    and exclude-content-ends-with apply the same case-sensitive prefix/suffix
+    checking to the content field only, OR-ed across values; missing or
+    non-string content never matches and is never excluded. Content-starts-with
+    and content-ends-with apply the same case-sensitive prefix/suffix matching to
     the content field only, OR-ed across values and AND-ed with each other;
     missing or non-string content never matches. Starts-with values are
     case-sensitive literal prefixes OR-ed within a dimension and AND-ed
@@ -652,6 +657,8 @@ def _filter_discussions(
         and content_starts_with is None
         and content_ends_with is None
         and exclude_content_contains is None
+        and exclude_content_starts_with is None
+        and exclude_content_ends_with is None
         and persona_starts_with is None
         and phase_starts_with is None
         and persona_ends_with is None
@@ -764,6 +771,20 @@ def _filter_discussions(
             raw_content = d.get("content")
             if isinstance(raw_content, str) and any(
                 term in raw_content for term in exclude_content_contains
+            ):
+                continue
+        if exclude_content_starts_with is not None:
+            raw_content = d.get("content")
+            if isinstance(raw_content, str) and any(
+                raw_content.startswith(term)
+                for term in exclude_content_starts_with
+            ):
+                continue
+        if exclude_content_ends_with is not None:
+            raw_content = d.get("content")
+            if isinstance(raw_content, str) and any(
+                raw_content.endswith(term)
+                for term in exclude_content_ends_with
             ):
                 continue
         if exclude_persona_starts_with is not None:
@@ -909,6 +930,8 @@ def render_report(
     content_starts_with=None,
     content_ends_with=None,
     exclude_content_contains=None,
+    exclude_content_starts_with=None,
+    exclude_content_ends_with=None,
     exclude_persona_starts_with=None,
     exclude_phase_starts_with=None,
     persona_starts_with=None,
@@ -946,6 +969,12 @@ def render_report(
     )
     exclude_content_contains = validate_filter_values(
         exclude_content_contains, "exclude_content_contains"
+    )
+    exclude_content_starts_with = validate_filter_values(
+        exclude_content_starts_with, "exclude_content_starts_with"
+    )
+    exclude_content_ends_with = validate_filter_values(
+        exclude_content_ends_with, "exclude_content_ends_with"
     )
     exclude_persona_starts_with = validate_filter_values(
         exclude_persona_starts_with, "exclude_persona_starts_with"
@@ -1018,6 +1047,8 @@ def render_report(
                 content_starts_with,
                 content_ends_with,
                 exclude_content_contains,
+                exclude_content_starts_with,
+                exclude_content_ends_with,
                 persona_starts_with,
                 phase_starts_with,
                 persona_ends_with,
@@ -1131,6 +1162,8 @@ def render_report_text(
     content_starts_with=None,
     content_ends_with=None,
     exclude_content_contains=None,
+    exclude_content_starts_with=None,
+    exclude_content_ends_with=None,
     exclude_persona_starts_with=None,
     exclude_phase_starts_with=None,
     persona_starts_with=None,
@@ -1168,6 +1201,12 @@ def render_report_text(
     )
     exclude_content_contains = validate_filter_values(
         exclude_content_contains, "exclude_content_contains"
+    )
+    exclude_content_starts_with = validate_filter_values(
+        exclude_content_starts_with, "exclude_content_starts_with"
+    )
+    exclude_content_ends_with = validate_filter_values(
+        exclude_content_ends_with, "exclude_content_ends_with"
     )
     exclude_persona_starts_with = validate_filter_values(
         exclude_persona_starts_with, "exclude_persona_starts_with"
@@ -1240,6 +1279,8 @@ def render_report_text(
                 content_starts_with,
                 content_ends_with,
                 exclude_content_contains,
+                exclude_content_starts_with,
+                exclude_content_ends_with,
                 persona_starts_with,
                 phase_starts_with,
                 persona_ends_with,
@@ -1364,6 +1405,8 @@ def render_report_html(
     content_starts_with=None,
     content_ends_with=None,
     exclude_content_contains=None,
+    exclude_content_starts_with=None,
+    exclude_content_ends_with=None,
     exclude_persona_starts_with=None,
     exclude_phase_starts_with=None,
     persona_starts_with=None,
@@ -1401,6 +1444,12 @@ def render_report_html(
     )
     exclude_content_contains = validate_filter_values(
         exclude_content_contains, "exclude_content_contains"
+    )
+    exclude_content_starts_with = validate_filter_values(
+        exclude_content_starts_with, "exclude_content_starts_with"
+    )
+    exclude_content_ends_with = validate_filter_values(
+        exclude_content_ends_with, "exclude_content_ends_with"
     )
     exclude_persona_starts_with = validate_filter_values(
         exclude_persona_starts_with, "exclude_persona_starts_with"
@@ -1473,6 +1522,8 @@ def render_report_html(
                 content_starts_with,
                 content_ends_with,
                 exclude_content_contains,
+                exclude_content_starts_with,
+                exclude_content_ends_with,
                 persona_starts_with,
                 phase_starts_with,
                 persona_ends_with,
@@ -1630,6 +1681,8 @@ def render_report_json(
     content_starts_with=None,
     content_ends_with=None,
     exclude_content_contains=None,
+    exclude_content_starts_with=None,
+    exclude_content_ends_with=None,
     exclude_persona_starts_with=None,
     exclude_phase_starts_with=None,
     persona_starts_with=None,
@@ -1667,6 +1720,12 @@ def render_report_json(
     )
     exclude_content_contains = validate_filter_values(
         exclude_content_contains, "exclude_content_contains"
+    )
+    exclude_content_starts_with = validate_filter_values(
+        exclude_content_starts_with, "exclude_content_starts_with"
+    )
+    exclude_content_ends_with = validate_filter_values(
+        exclude_content_ends_with, "exclude_content_ends_with"
     )
     exclude_persona_starts_with = validate_filter_values(
         exclude_persona_starts_with, "exclude_persona_starts_with"
@@ -1745,6 +1804,8 @@ def render_report_json(
                 content_starts_with,
                 content_ends_with,
                 exclude_content_contains,
+                exclude_content_starts_with,
+                exclude_content_ends_with,
                 persona_starts_with,
                 phase_starts_with,
                 persona_ends_with,
@@ -1811,6 +1872,10 @@ def render_report_json(
         report["content_ends_with"] = content_ends_with
     if exclude_content_contains is not None:
         report["exclude_content_contains"] = exclude_content_contains
+    if exclude_content_starts_with is not None:
+        report["exclude_content_starts_with"] = exclude_content_starts_with
+    if exclude_content_ends_with is not None:
+        report["exclude_content_ends_with"] = exclude_content_ends_with
     if exclude_persona_starts_with is not None:
         report["exclude_persona_starts_with"] = exclude_persona_starts_with
     if exclude_phase_starts_with is not None:
@@ -1888,6 +1953,8 @@ def summarize_report(
     content_starts_with=None,
     content_ends_with=None,
     exclude_content_contains=None,
+    exclude_content_starts_with=None,
+    exclude_content_ends_with=None,
     exclude_persona_starts_with=None,
     exclude_phase_starts_with=None,
     persona_starts_with=None,
@@ -1930,6 +1997,12 @@ def summarize_report(
     )
     exclude_content_contains = validate_filter_values(
         exclude_content_contains, "exclude_content_contains"
+    )
+    exclude_content_starts_with = validate_filter_values(
+        exclude_content_starts_with, "exclude_content_starts_with"
+    )
+    exclude_content_ends_with = validate_filter_values(
+        exclude_content_ends_with, "exclude_content_ends_with"
     )
     exclude_persona_starts_with = validate_filter_values(
         exclude_persona_starts_with, "exclude_persona_starts_with"
@@ -2013,6 +2086,8 @@ def summarize_report(
                 content_starts_with,
                 content_ends_with,
                 exclude_content_contains,
+                exclude_content_starts_with,
+                exclude_content_ends_with,
                 persona_starts_with,
                 phase_starts_with,
                 persona_ends_with,
@@ -2058,6 +2133,10 @@ def summarize_report(
         summary["content_ends_with"] = content_ends_with
     if exclude_content_contains is not None:
         summary["exclude_content_contains"] = exclude_content_contains
+    if exclude_content_starts_with is not None:
+        summary["exclude_content_starts_with"] = exclude_content_starts_with
+    if exclude_content_ends_with is not None:
+        summary["exclude_content_ends_with"] = exclude_content_ends_with
     if exclude_persona_starts_with is not None:
         summary["exclude_persona_starts_with"] = exclude_persona_starts_with
     if exclude_phase_starts_with is not None:
@@ -2282,6 +2361,28 @@ options:
                        --exclude-content-contains=TEXT); combines with the
                        other filters before dedupe, sorting, reversal, offset
                        and --max-discussions
+  --exclude-content-starts-with TEXT
+                       exclude discussions whose raw content starts with TEXT
+                       as a case-sensitive literal prefix (repeatable;
+                       multiple values are OR-ed, any match excludes; missing
+                       or non-string content never matches and is never
+                       excluded; also accepts
+                       --exclude-content-starts-with=TEXT); combines with
+                       --exclude-content-ends-with and the other exclude
+                       filters using OR and with the other filters before
+                       dedupe, sorting, reversal, offset and
+                       --max-discussions
+  --exclude-content-ends-with TEXT
+                       exclude discussions whose raw content ends with TEXT
+                       as a case-sensitive literal suffix (repeatable;
+                       multiple values are OR-ed, any match excludes; missing
+                       or non-string content never matches and is never
+                       excluded; also accepts
+                       --exclude-content-ends-with=TEXT); combines with
+                       --exclude-content-starts-with and the other exclude
+                       filters using OR and with the other filters before
+                       dedupe, sorting, reversal, offset and
+                       --max-discussions
   --exclude-persona-starts-with TEXT
                        exclude discussions whose raw persona starts with TEXT
                        as a case-sensitive literal prefix (repeatable;
@@ -2465,6 +2566,8 @@ def _parse_args(args):
     content_starts_with_filter = []
     content_ends_with_filter = []
     exclude_content_contains_filter = []
+    exclude_content_starts_with_filter = []
+    exclude_content_ends_with_filter = []
     persona_starts_with_filter = []
     phase_starts_with_filter = []
     persona_ends_with_filter = []
@@ -2803,6 +2906,44 @@ def _parse_args(args):
             if not value:
                 raise ValueError("--exclude-content-contains requires a value")
             exclude_content_contains_filter.append(value)
+            i += 1
+        elif arg == "--exclude-content-starts-with":
+            if (
+                i + 1 >= len(args)
+                or not args[i + 1]
+                or args[i + 1].startswith("--")
+            ):
+                raise ValueError(
+                    "--exclude-content-starts-with requires a value"
+                )
+            exclude_content_starts_with_filter.append(args[i + 1])
+            i += 2
+        elif arg.startswith("--exclude-content-starts-with="):
+            value = arg.split("=", 1)[1]
+            if not value:
+                raise ValueError(
+                    "--exclude-content-starts-with requires a value"
+                )
+            exclude_content_starts_with_filter.append(value)
+            i += 1
+        elif arg == "--exclude-content-ends-with":
+            if (
+                i + 1 >= len(args)
+                or not args[i + 1]
+                or args[i + 1].startswith("--")
+            ):
+                raise ValueError(
+                    "--exclude-content-ends-with requires a value"
+                )
+            exclude_content_ends_with_filter.append(args[i + 1])
+            i += 2
+        elif arg.startswith("--exclude-content-ends-with="):
+            value = arg.split("=", 1)[1]
+            if not value:
+                raise ValueError(
+                    "--exclude-content-ends-with requires a value"
+                )
+            exclude_content_ends_with_filter.append(value)
             i += 1
         elif arg == "--exclude-persona-starts-with":
             if (
@@ -3360,6 +3501,8 @@ def _parse_args(args):
         content_starts_with_filter or None,
         content_ends_with_filter or None,
         exclude_content_contains_filter or None,
+        exclude_content_starts_with_filter or None,
+        exclude_content_ends_with_filter or None,
         exclude_persona_starts_with_filter or None,
         exclude_phase_starts_with_filter or None,
         exclude_persona_ends_with_filter or None,
@@ -3409,6 +3552,8 @@ def main(argv=None) -> int:
             requested_content_starts_with,
             requested_content_ends_with,
             requested_exclude_content_contains,
+            requested_exclude_content_starts_with,
+            requested_exclude_content_ends_with,
             requested_exclude_persona_starts_with,
             requested_exclude_phase_starts_with,
             requested_exclude_persona_ends_with,
@@ -3491,6 +3636,12 @@ def main(argv=None) -> int:
                 exclude_content_contains=(
                     requested_exclude_content_contains
                 ),
+                exclude_content_starts_with=(
+                    requested_exclude_content_starts_with
+                ),
+                exclude_content_ends_with=(
+                    requested_exclude_content_ends_with
+                ),
                 exclude_persona_starts_with=(
                     requested_exclude_persona_starts_with
                 ),
@@ -3540,6 +3691,12 @@ def main(argv=None) -> int:
                 exclude_content_contains=(
                     requested_exclude_content_contains
                 ),
+                exclude_content_starts_with=(
+                    requested_exclude_content_starts_with
+                ),
+                exclude_content_ends_with=(
+                    requested_exclude_content_ends_with
+                ),
                 exclude_persona_starts_with=(
                     requested_exclude_persona_starts_with
                 ),
@@ -3587,6 +3744,12 @@ def main(argv=None) -> int:
                 content_ends_with=requested_content_ends_with,
                 exclude_content_contains=(
                     requested_exclude_content_contains
+                ),
+                exclude_content_starts_with=(
+                    requested_exclude_content_starts_with
+                ),
+                exclude_content_ends_with=(
+                    requested_exclude_content_ends_with
                 ),
                 exclude_persona_starts_with=(
                     requested_exclude_persona_starts_with
@@ -3637,6 +3800,12 @@ def main(argv=None) -> int:
                 exclude_content_contains=(
                     requested_exclude_content_contains
                 ),
+                exclude_content_starts_with=(
+                    requested_exclude_content_starts_with
+                ),
+                exclude_content_ends_with=(
+                    requested_exclude_content_ends_with
+                ),
                 exclude_persona_starts_with=(
                     requested_exclude_persona_starts_with
                 ),
@@ -3686,6 +3855,12 @@ def main(argv=None) -> int:
                 content_ends_with=requested_content_ends_with,
                 exclude_content_contains=(
                     requested_exclude_content_contains
+                ),
+                exclude_content_starts_with=(
+                    requested_exclude_content_starts_with
+                ),
+                exclude_content_ends_with=(
+                    requested_exclude_content_ends_with
                 ),
                 exclude_persona_starts_with=(
                     requested_exclude_persona_starts_with
