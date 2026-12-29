@@ -5023,6 +5023,191 @@ class ExcludeSearchDiscussionTests(unittest.TestCase):
         self.assertIn("exclude_search_filter", readme)
 
 
+class CaseSensitiveSearchTests(unittest.TestCase):
+    _run = OfflineInputTests._run
+
+    def _data(self):
+        return {"ok": True, "research": {"project_name": "P"}, "discussions": [
+            {"persona": "XuLan", "phase": "blind", "content": "Alpha memo"},
+            {"persona": "chengli", "phase": "collision", "content": "alpha lower"},
+            {"persona": 123, "phase": None, "content": 456},
+            {"persona": "chengli", "phase": "blind", "content": "Beta gamma"},
+        ]}
+
+    def _contents(self, parsed):
+        return [d["content"] for d in parsed["discussions"]]
+
+    def test_search_case_sensitive_hit_and_miss(self):
+        data = self._data()
+        parsed = json.loads(fetch_report.render_report_json(
+            data, search=["Alpha"], case_sensitive_search=True))
+        self.assertEqual(self._contents(parsed), ["Alpha memo"])
+        self.assertIs(parsed["case_sensitive_search"], True)
+        self.assertEqual(parsed["search_filter"], ["Alpha"])
+        parsed = json.loads(fetch_report.render_report_json(
+            data, search=["alpha"], case_sensitive_search=True))
+        self.assertEqual(self._contents(parsed), ["alpha lower"])
+        parsed = json.loads(fetch_report.render_report_json(
+            data, search=["ALPHA"], case_sensitive_search=True))
+        self.assertEqual(self._contents(parsed), [])
+        self.assertEqual(parsed["discussions_total"], 0)
+        # Each term may match a different field; terms stay AND-ed.
+        parsed = json.loads(fetch_report.render_report_json(
+            data, search=["XuLan", "memo"], case_sensitive_search=True))
+        self.assertEqual(self._contents(parsed), ["Alpha memo"])
+        parsed = json.loads(fetch_report.render_report_json(
+            data, search=["XuLan", "blind"], case_sensitive_search=True))
+        self.assertEqual(self._contents(parsed), ["Alpha memo"])
+        # Unset still uses casefold-insensitive matching.
+        parsed = json.loads(fetch_report.render_report_json(data, search=["ALPHA"]))
+        self.assertEqual(self._contents(parsed), ["Alpha memo", "alpha lower"])
+        self.assertEqual(parsed["discussions_total"], 2)
+
+    def test_exclude_search_case_sensitive_hit_and_miss(self):
+        data = self._data()
+        parsed = json.loads(fetch_report.render_report_json(
+            data, exclude_search=["Alpha"], case_sensitive_search=True))
+        self.assertEqual(self._contents(parsed),
+                         ["alpha lower", "456", "Beta gamma"])
+        parsed = json.loads(fetch_report.render_report_json(
+            data, exclude_search=["alpha"], case_sensitive_search=True))
+        self.assertEqual(self._contents(parsed),
+                         ["Alpha memo", "456", "Beta gamma"])
+        parsed = json.loads(fetch_report.render_report_json(
+            data, exclude_search=["ALPHA"], case_sensitive_search=True))
+        self.assertEqual(parsed["discussions_total"], 4)
+        # Multiple terms are OR-ed; any case-sensitive hit excludes.
+        parsed = json.loads(fetch_report.render_report_json(
+            data, exclude_search=["Alpha", "gamma"],
+            case_sensitive_search=True))
+        self.assertEqual(self._contents(parsed), ["alpha lower", "456"])
+        # Unset still uses casefold-insensitive matching.
+        parsed = json.loads(fetch_report.render_report_json(
+            data, exclude_search=["ALPHA"]))
+        self.assertEqual(self._contents(parsed), ["456", "Beta gamma"])
+
+    def test_non_string_fields_never_hit_case_sensitive(self):
+        data = self._data()
+        parsed = json.loads(fetch_report.render_report_json(
+            data, search=["123", "456"], case_sensitive_search=True))
+        self.assertEqual(parsed["discussions_total"], 0)
+        parsed = json.loads(fetch_report.render_report_json(
+            data, exclude_search=["123", "456"],
+            case_sensitive_search=True))
+        self.assertEqual(parsed["discussions_total"], 4)
+        self.assertEqual(self._contents(parsed),
+                         ["Alpha memo", "alpha lower", "456", "Beta gamma"])
+
+    def test_combined_filters_and_pipeline_order(self):
+        data = self._data()
+        # Search hits "alpha lower"; exclude does not drop uppercase "Alpha".
+        parsed = json.loads(fetch_report.render_report_json(
+            data, search=["alpha"], exclude_search=["Alpha"],
+            case_sensitive_search=True))
+        self.assertEqual(self._contents(parsed), ["alpha lower"])
+        parsed = json.loads(fetch_report.render_report_json(
+            data, search=["Alpha"], exclude_search=["alpha"],
+            case_sensitive_search=True))
+        self.assertEqual(self._contents(parsed), ["Alpha memo"])
+        # Applied before offset, sort, reverse, and cap.
+        parsed = json.loads(fetch_report.render_report_json(
+            data, search=["a"], case_sensitive_search=True,
+            sort_discussions="content", reverse_discussions=True,
+            discussion_offset=1, max_discussions=1))
+        self.assertEqual(self._contents(parsed), ["Beta gamma"])
+        self.assertEqual(
+            (parsed["discussions_total"], parsed["discussions_rendered"]),
+            (3, 1))
+        parsed = json.loads(fetch_report.render_report_json(
+            data, search=["Alpha"], case_sensitive_search=True,
+            discussion_offset=1))
+        self.assertEqual(parsed["discussions_total"], 1)
+        self.assertEqual(parsed["discussions_rendered"], 0)
+
+    def test_unset_byte_identical_all_formats_and_echo(self):
+        data = self._data()
+        for render in (fetch_report.render_report, fetch_report.render_report_text,
+                       fetch_report.render_report_html, fetch_report.render_report_json):
+            self.assertEqual(render(data), render(data, case_sensitive_search=False))
+            parsed = json.loads(render(data)) if render is fetch_report.render_report_json else None
+            if parsed is not None:
+                self.assertNotIn("case_sensitive_search", parsed)
+        parsed = json.loads(fetch_report.render_report_json(data))
+        self.assertNotIn("case_sensitive_search", parsed)
+        summary = fetch_report.summarize_report(
+            data, fetch_report.render_report(data))
+        self.assertNotIn("case_sensitive_search", summary)
+
+    def test_json_and_check_echo_only_when_set(self):
+        data = self._data()
+        parsed = json.loads(fetch_report.render_report_json(
+            data, case_sensitive_search=True))
+        self.assertIs(parsed["case_sensitive_search"], True)
+        summary = fetch_report.summarize_report(
+            data,
+            fetch_report.render_report(data, case_sensitive_search=True),
+            case_sensitive_search=True)
+        self.assertIs(summary["case_sensitive_search"], True)
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "input.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--format=json",
+                 "--case-sensitive-search", "--search", "Alpha",
+                 "--stdout"], td)
+            self.assertEqual(rc, 0, stderr)
+            parsed = json.loads(stdout)
+            self.assertIs(parsed["case_sensitive_search"], True)
+            self.assertEqual(self._contents(parsed), ["Alpha memo"])
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--check",
+                 "--case-sensitive-search"], td)
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            self.assertIs(summary["case_sensitive_search"], True)
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--format=json", "--stdout"], td)
+            self.assertEqual(rc, 0, stderr)
+            self.assertNotIn("case_sensitive_search", json.loads(stdout))
+            rc, stdout, stderr, _ = self._run(
+                ["--input-json", str(path), "--check"], td)
+            self.assertEqual(rc, 0, stderr)
+            self.assertNotIn("case_sensitive_search", json.loads(stdout))
+
+    def test_cli_value_and_repeat_errors(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "input.json"
+            path.write_text(json.dumps(self._data()), encoding="utf-8")
+            for bad in (
+                ["--case-sensitive-search=true"],
+                ["--case-sensitive-search="],
+                ["--case-sensitive-search", "--case-sensitive-search"],
+            ):
+                rc, stdout, stderr, _ = self._run(
+                    ["--input-json", str(path), "--stdout"] + bad, td)
+                self.assertEqual(rc, 1, bad)
+                self.assertEqual(stdout, "")
+                self.assertTrue(stderr.splitlines()[0].startswith("error: "))
+                self.assertIn("usage:", stderr)
+                self.assertIn("--case-sensitive-search", stderr)
+
+    def test_function_layer_rejects_invalid_flag(self):
+        data = self._data()
+        for render in (fetch_report.render_report, fetch_report.render_report_text,
+                       fetch_report.render_report_html, fetch_report.render_report_json):
+            with self.assertRaises(ValueError):
+                render(data, case_sensitive_search="true")
+        with self.assertRaises(ValueError):
+            fetch_report.summarize_report(
+                data, "x", case_sensitive_search="true")
+
+    def test_usage_and_readme_document_case_sensitive_search(self):
+        self.assertIn("--case-sensitive-search", fetch_report.USAGE)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("--case-sensitive-search", readme)
+        self.assertIn("case_sensitive_search", readme)
+
+
 class DedupeDiscussionTests(unittest.TestCase):
     _run = OfflineInputTests._run
 
