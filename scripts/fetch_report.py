@@ -450,6 +450,31 @@ def validate_phase_length_bounds(min_phase_length, max_phase_length):
         )
 
 
+def validate_exact_length_filter_values(value, name: str):
+    """Validate an optional exact-length filter list of integers 0..100000."""
+    if value is None:
+        return None
+    if isinstance(value, str) or not isinstance(value, (list, tuple)):
+        raise ValueError(
+            f"{name} must be a non-empty list of integers between 0 and 100000"
+        )
+    values = list(value)
+    if not values:
+        raise ValueError(
+            f"{name} must be a non-empty list of integers between 0 and 100000"
+        )
+    for item in values:
+        if isinstance(item, bool) or not isinstance(item, int):
+            raise ValueError(
+                f"{name} must be a list of integers between 0 and 100000"
+            )
+        if item < 0 or item > MAX_CONTENT_LENGTH_LIMIT:
+            raise ValueError(
+                f"{name} must be a list of integers between 0 and 100000"
+            )
+    return values
+
+
 def validate_filter_values(value, name: str):
     """Validate an optional exact-match filter list of non-empty strings."""
     if value is None:
@@ -593,6 +618,9 @@ def _filter_discussions(
     max_persona_length=None,
     min_phase_length=None,
     max_phase_length=None,
+    persona_length=None,
+    phase_length=None,
+    content_length=None,
     persona_contains=None,
     phase_contains=None,
     exclude_persona_contains=None,
@@ -664,6 +692,9 @@ def _filter_discussions(
         and max_persona_length is None
         and min_phase_length is None
         and max_phase_length is None
+        and persona_length is None
+        and phase_length is None
+        and content_length is None
         and persona_contains is None
         and phase_contains is None
         and exclude_persona_contains is None
@@ -695,6 +726,15 @@ def _filter_discussions(
     content_values = set(content) if content is not None else None
     exclude_content_values = (
         set(exclude_content) if exclude_content is not None else None
+    )
+    persona_length_values = (
+        set(persona_length) if persona_length is not None else None
+    )
+    phase_length_values = (
+        set(phase_length) if phase_length is not None else None
+    )
+    content_length_values = (
+        set(content_length) if content_length is not None else None
     )
     search_terms = (
         [
@@ -938,6 +978,27 @@ def _filter_discussions(
                 and phase_length > max_phase_length
             ):
                 continue
+        if content_length_values is not None:
+            raw_content = d.get("content")
+            if (
+                not isinstance(raw_content, str)
+                or len(raw_content) not in content_length_values
+            ):
+                continue
+        if persona_length_values is not None:
+            raw_persona = d.get("persona")
+            if (
+                not isinstance(raw_persona, str)
+                or len(raw_persona) not in persona_length_values
+            ):
+                continue
+        if phase_length_values is not None:
+            raw_phase = d.get("phase")
+            if (
+                not isinstance(raw_phase, str)
+                or len(raw_phase) not in phase_length_values
+            ):
+                continue
         filtered.append(d)
     return filtered
 
@@ -965,6 +1026,9 @@ def render_report(
     max_persona_length=None,
     min_phase_length=None,
     max_phase_length=None,
+    persona_length=None,
+    phase_length=None,
+    content_length=None,
     persona_contains=None,
     phase_contains=None,
     exclude_persona_contains=None,
@@ -1073,6 +1137,15 @@ def render_report(
     min_phase_length = validate_min_phase_length(min_phase_length)
     max_phase_length = validate_max_phase_length(max_phase_length)
     validate_phase_length_bounds(min_phase_length, max_phase_length)
+    persona_length = validate_exact_length_filter_values(
+        persona_length, "persona_length"
+    )
+    phase_length = validate_exact_length_filter_values(
+        phase_length, "phase_length"
+    )
+    content_length = validate_exact_length_filter_values(
+        content_length, "content_length"
+    )
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _dedupe_discussions(
@@ -1092,6 +1165,9 @@ def render_report(
                 max_persona_length,
                 min_phase_length,
                 max_phase_length,
+                persona_length,
+                phase_length,
+                content_length,
                 persona_contains,
                 phase_contains,
                 exclude_persona_contains,
@@ -1210,6 +1286,9 @@ def render_report_text(
     max_persona_length=None,
     min_phase_length=None,
     max_phase_length=None,
+    persona_length=None,
+    phase_length=None,
+    content_length=None,
     persona_contains=None,
     phase_contains=None,
     exclude_persona_contains=None,
@@ -1318,6 +1397,15 @@ def render_report_text(
     min_phase_length = validate_min_phase_length(min_phase_length)
     max_phase_length = validate_max_phase_length(max_phase_length)
     validate_phase_length_bounds(min_phase_length, max_phase_length)
+    persona_length = validate_exact_length_filter_values(
+        persona_length, "persona_length"
+    )
+    phase_length = validate_exact_length_filter_values(
+        phase_length, "phase_length"
+    )
+    content_length = validate_exact_length_filter_values(
+        content_length, "content_length"
+    )
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _dedupe_discussions(
@@ -1337,6 +1425,9 @@ def render_report_text(
                 max_persona_length,
                 min_phase_length,
                 max_phase_length,
+                persona_length,
+                phase_length,
+                content_length,
                 persona_contains,
                 phase_contains,
                 exclude_persona_contains,
@@ -1466,6 +1557,9 @@ def render_report_html(
     max_persona_length=None,
     min_phase_length=None,
     max_phase_length=None,
+    persona_length=None,
+    phase_length=None,
+    content_length=None,
     persona_contains=None,
     phase_contains=None,
     exclude_persona_contains=None,
@@ -1574,6 +1668,15 @@ def render_report_html(
     min_phase_length = validate_min_phase_length(min_phase_length)
     max_phase_length = validate_max_phase_length(max_phase_length)
     validate_phase_length_bounds(min_phase_length, max_phase_length)
+    persona_length = validate_exact_length_filter_values(
+        persona_length, "persona_length"
+    )
+    phase_length = validate_exact_length_filter_values(
+        phase_length, "phase_length"
+    )
+    content_length = validate_exact_length_filter_values(
+        content_length, "content_length"
+    )
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _dedupe_discussions(
@@ -1593,6 +1696,9 @@ def render_report_html(
                 max_persona_length,
                 min_phase_length,
                 max_phase_length,
+                persona_length,
+                phase_length,
+                content_length,
                 persona_contains,
                 phase_contains,
                 exclude_persona_contains,
@@ -1755,6 +1861,9 @@ def render_report_json(
     max_persona_length=None,
     min_phase_length=None,
     max_phase_length=None,
+    persona_length=None,
+    phase_length=None,
+    content_length=None,
     persona_contains=None,
     phase_contains=None,
     exclude_persona_contains=None,
@@ -1860,6 +1969,9 @@ def render_report_json(
     max_persona_provided = max_persona_length is not None
     min_phase_provided = min_phase_length is not None
     max_phase_provided = max_phase_length is not None
+    persona_length_provided = persona_length is not None
+    phase_length_provided = phase_length is not None
+    content_length_provided = content_length is not None
     min_content_length = validate_min_content_length(min_content_length)
     max_content_length = validate_max_content_length(max_content_length)
     validate_content_length_bounds(min_content_length, max_content_length)
@@ -1869,6 +1981,15 @@ def render_report_json(
     min_phase_length = validate_min_phase_length(min_phase_length)
     max_phase_length = validate_max_phase_length(max_phase_length)
     validate_phase_length_bounds(min_phase_length, max_phase_length)
+    persona_length = validate_exact_length_filter_values(
+        persona_length, "persona_length"
+    )
+    phase_length = validate_exact_length_filter_values(
+        phase_length, "phase_length"
+    )
+    content_length = validate_exact_length_filter_values(
+        content_length, "content_length"
+    )
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _dedupe_discussions(
@@ -1888,6 +2009,9 @@ def render_report_json(
                 max_persona_length,
                 min_phase_length,
                 max_phase_length,
+                persona_length,
+                phase_length,
+                content_length,
                 persona_contains,
                 phase_contains,
                 exclude_persona_contains,
@@ -2019,6 +2143,12 @@ def render_report_json(
         report["min_phase_length"] = min_phase_length
     if max_phase_provided:
         report["max_phase_length"] = max_phase_length
+    if persona_length_provided:
+        report["persona_length"] = persona_length
+    if phase_length_provided:
+        report["phase_length"] = phase_length
+    if content_length_provided:
+        report["content_length"] = content_length
     return json.dumps(report, ensure_ascii=False, indent=2)
 
 
@@ -2046,6 +2176,9 @@ def summarize_report(
     max_persona_length=None,
     min_phase_length=None,
     max_phase_length=None,
+    persona_length=None,
+    phase_length=None,
+    content_length=None,
     persona_contains=None,
     phase_contains=None,
     exclude_persona_contains=None,
@@ -2156,6 +2289,9 @@ def summarize_report(
     max_persona_provided = max_persona_length is not None
     min_phase_provided = min_phase_length is not None
     max_phase_provided = max_phase_length is not None
+    persona_length_provided = persona_length is not None
+    phase_length_provided = phase_length is not None
+    content_length_provided = content_length is not None
     min_content_length = validate_min_content_length(min_content_length)
     max_content_length = validate_max_content_length(max_content_length)
     validate_content_length_bounds(min_content_length, max_content_length)
@@ -2165,6 +2301,15 @@ def summarize_report(
     min_phase_length = validate_min_phase_length(min_phase_length)
     max_phase_length = validate_max_phase_length(max_phase_length)
     validate_phase_length_bounds(min_phase_length, max_phase_length)
+    persona_length = validate_exact_length_filter_values(
+        persona_length, "persona_length"
+    )
+    phase_length = validate_exact_length_filter_values(
+        phase_length, "phase_length"
+    )
+    content_length = validate_exact_length_filter_values(
+        content_length, "content_length"
+    )
     discussions = data.get("discussions", []) if isinstance(data, dict) else []
     dict_discussions = (
         [d for d in discussions if isinstance(d, dict)]
@@ -2189,6 +2334,9 @@ def summarize_report(
                 max_persona_length,
                 min_phase_length,
                 max_phase_length,
+                persona_length,
+                phase_length,
+                content_length,
                 persona_contains,
                 phase_contains,
                 exclude_persona_contains,
@@ -2299,6 +2447,12 @@ def summarize_report(
         summary["min_phase_length"] = min_phase_length
     if max_phase_provided:
         summary["max_phase_length"] = max_phase_length
+    if persona_length_provided:
+        summary["persona_length"] = persona_length
+    if phase_length_provided:
+        summary["phase_length"] = phase_length
+    if content_length_provided:
+        summary["content_length"] = content_length
     return summary
 
 
@@ -2669,6 +2823,30 @@ options:
                        applied with filters before dedupe, sorting, offset
                        and --max-discussions; also accepts
                        --max-phase-length=N)
+  --persona-length N   only render discussions whose raw persona string
+                       length exactly equals N (0-100000 inclusive;
+                       repeatable, multiple values are OR-ed; missing or
+                       non-string persona never matches; empty string has
+                       length 0; raw length without whitespace folding or
+                       --max-body-chars truncation; combines with all other
+                       filters using AND before dedupe, sorting, offset and
+                       --max-discussions; also accepts --persona-length=N)
+  --phase-length N     only render discussions whose raw phase string
+                       length exactly equals N (0-100000 inclusive;
+                       repeatable, multiple values are OR-ed; missing or
+                       non-string phase never matches; empty string has
+                       length 0; raw length without whitespace folding or
+                       --max-body-chars truncation; combines with all other
+                       filters using AND before dedupe, sorting, offset and
+                       --max-discussions; also accepts --phase-length=N)
+  --content-length N   only render discussions whose raw content string
+                       length exactly equals N (0-100000 inclusive;
+                       repeatable, multiple values are OR-ed; missing or
+                       non-string content never matches; empty string has
+                       length 0; raw length without whitespace folding or
+                       --max-body-chars truncation; combines with all other
+                       filters using AND before dedupe, sorting, offset and
+                       --max-discussions; also accepts --content-length=N)
   --stdout             write the rendered output to stdout instead of
                        creating report.md, report.html, report.txt, or
                        report.json
@@ -2735,6 +2913,9 @@ def _parse_args(args):
     max_persona_length = None
     min_phase_length = None
     max_phase_length = None
+    persona_length_filter = []
+    phase_length_filter = []
+    content_length_filter = []
     i = 0
     while i < len(args):
         arg = args[i]
@@ -3574,6 +3755,51 @@ def _parse_args(args):
                     "--max-phase-length must be an integer between 0 and 100000"
                 ) from exc
             i += 1
+        elif arg in ("--persona-length", "--phase-length", "--content-length"):
+            flag = arg
+            if i + 1 >= len(args) or not args[i + 1] or args[i + 1].startswith("--"):
+                raise ValueError(f"{flag} requires a value")
+            raw = args[i + 1]
+            if not re.fullmatch(r"-?[0-9]+", raw):
+                raise ValueError(
+                    f"{flag} must be an integer between 0 and 100000"
+                )
+            value = int(raw)
+            if value < 0 or value > 100000:
+                raise ValueError(
+                    f"{flag} must be an integer between 0 and 100000"
+                )
+            if flag == "--persona-length":
+                persona_length_filter.append(value)
+            elif flag == "--phase-length":
+                phase_length_filter.append(value)
+            else:
+                content_length_filter.append(value)
+            i += 2
+        elif (
+            arg.startswith("--persona-length=")
+            or arg.startswith("--phase-length=")
+            or arg.startswith("--content-length=")
+        ):
+            flag, raw = arg.split("=", 1)
+            if not raw:
+                raise ValueError(f"{flag} requires a value")
+            if not re.fullmatch(r"-?[0-9]+", raw):
+                raise ValueError(
+                    f"{flag} must be an integer between 0 and 100000"
+                )
+            value = int(raw)
+            if value < 0 or value > 100000:
+                raise ValueError(
+                    f"{flag} must be an integer between 0 and 100000"
+                )
+            if flag == "--persona-length":
+                persona_length_filter.append(value)
+            elif flag == "--phase-length":
+                phase_length_filter.append(value)
+            else:
+                content_length_filter.append(value)
+            i += 1
         elif arg == "--output":
             if i + 1 >= len(args) or not args[i + 1] or args[i + 1].startswith("--"):
                 raise ValueError("--output requires a path")
@@ -3674,6 +3900,9 @@ def _parse_args(args):
         max_persona_length,
         min_phase_length,
         max_phase_length,
+        persona_length_filter or None,
+        phase_length_filter or None,
+        content_length_filter or None,
         persona_contains_filter or None,
         phase_contains_filter or None,
         persona_starts_with_filter or None,
@@ -3728,6 +3957,9 @@ def main(argv=None) -> int:
             requested_max_persona_length,
             requested_min_phase_length,
             requested_max_phase_length,
+            requested_persona_length,
+            requested_phase_length,
+            requested_content_length,
             requested_persona_contains,
             requested_phase_contains,
             requested_persona_starts_with,
@@ -3813,6 +4045,9 @@ def main(argv=None) -> int:
                 max_persona_length=requested_max_persona_length,
                 min_phase_length=requested_min_phase_length,
                 max_phase_length=requested_max_phase_length,
+                persona_length=requested_persona_length,
+                phase_length=requested_phase_length,
+                content_length=requested_content_length,
                 persona_contains=requested_persona_contains,
                 phase_contains=requested_phase_contains,
                 persona_starts_with=requested_persona_starts_with,
@@ -3871,6 +4106,9 @@ def main(argv=None) -> int:
                 max_persona_length=requested_max_persona_length,
                 min_phase_length=requested_min_phase_length,
                 max_phase_length=requested_max_phase_length,
+                persona_length=requested_persona_length,
+                phase_length=requested_phase_length,
+                content_length=requested_content_length,
                 persona_contains=requested_persona_contains,
                 phase_contains=requested_phase_contains,
                 persona_starts_with=requested_persona_starts_with,
@@ -3928,6 +4166,9 @@ def main(argv=None) -> int:
                 max_persona_length=requested_max_persona_length,
                 min_phase_length=requested_min_phase_length,
                 max_phase_length=requested_max_phase_length,
+                persona_length=requested_persona_length,
+                phase_length=requested_phase_length,
+                content_length=requested_content_length,
                 persona_contains=requested_persona_contains,
                 phase_contains=requested_phase_contains,
                 persona_starts_with=requested_persona_starts_with,
@@ -3986,6 +4227,9 @@ def main(argv=None) -> int:
                 max_persona_length=requested_max_persona_length,
                 min_phase_length=requested_min_phase_length,
                 max_phase_length=requested_max_phase_length,
+                persona_length=requested_persona_length,
+                phase_length=requested_phase_length,
+                content_length=requested_content_length,
                 persona_contains=requested_persona_contains,
                 phase_contains=requested_phase_contains,
                 persona_starts_with=requested_persona_starts_with,
@@ -4045,6 +4289,9 @@ def main(argv=None) -> int:
                 max_persona_length=requested_max_persona_length,
                 min_phase_length=requested_min_phase_length,
                 max_phase_length=requested_max_phase_length,
+                persona_length=requested_persona_length,
+                phase_length=requested_phase_length,
+                content_length=requested_content_length,
                 persona_contains=requested_persona_contains,
                 phase_contains=requested_phase_contains,
                 persona_starts_with=requested_persona_starts_with,
