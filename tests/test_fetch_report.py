@@ -8566,6 +8566,546 @@ class ExactLengthFilterTests(unittest.TestCase):
             self.assertIn(name, readme)
 
 
+class ExcludeLengthFilterTests(unittest.TestCase):
+    _run = OfflineInputTests._run
+
+    def _data(self):
+        return {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {"id": 0, "persona": "p0", "phase": "a", "content": ""},
+                {"id": 1, "persona": "p1", "phase": "bb", "content": "x"},
+                {"id": 2, "persona": "p2", "phase": "bb", "content": "abc"},
+                {"id": 3, "persona": "p3", "phase": "ccc", "content": "a  b"},
+                {"id": 4, "persona": "p4", "phase": "ccc", "content": "hello"},
+                {"id": 5, "persona": "pp", "phase": "b", "content": "zz"},
+                {"id": 6, "persona": "ppp", "phase": "bb", "content": "abc"},
+                {"id": 7, "persona": "", "phase": "bb", "content": ""},
+                {"id": 8, "persona": "p1", "phase": "bb"},
+                {"id": 9, "persona": "p1", "phase": "bb", "content": None},
+                {"id": 10, "persona": "p1", "phase": "bb", "content": 123},
+                {"id": 11, "persona": 123, "phase": "bb", "content": "abc"},
+                {"id": 12, "persona": None, "phase": "bb", "content": "abc"},
+                {"id": 13, "persona": "p1", "phase": 456, "content": "abc"},
+                {"id": 14, "persona": "p1", "content": "abc"},
+                {"id": 15, "phase": "bb", "content": "abc"},
+                {"id": 16, "persona": "p1", "phase": "", "content": "abc"},
+            ],
+        }
+
+    def _input(self, td, data):
+        path = Path(td) / "input.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return path
+
+    def _ids(self, data, **kw):
+        return [
+            d["id"]
+            for d in fetch_report._filter_discussions(
+                data["discussions"], **kw
+            )
+        ]
+
+    def test_exclude_hit_per_dimension_and_non_matching_kept(self):
+        data = self._data()
+        self.assertEqual(
+            self._ids(data, exclude_persona_length=[2]),
+            [6, 7, 11, 12, 15],
+        )
+        self.assertEqual(
+            self._ids(data, exclude_phase_length=[2]),
+            [0, 3, 4, 5, 13, 14, 16],
+        )
+        self.assertEqual(
+            self._ids(data, exclude_content_length=[3]),
+            [0, 1, 3, 4, 5, 7, 8, 9, 10],
+        )
+        for kw in (
+            {"exclude_persona_length": [2]},
+            {"exclude_phase_length": [2]},
+            {"exclude_content_length": [3]},
+        ):
+            with self.subTest(kw=kw):
+                parsed = json.loads(
+                    fetch_report.render_report_json(data, **kw)
+                )
+                self.assertEqual(
+                    parsed["discussions_total"],
+                    len(self._ids(data, **kw)),
+                )
+        md = fetch_report.render_report(data, exclude_content_length=[3])
+        self.assertIn("### p0 · a", md)
+        self.assertIn("### p4 · ccc", md)
+        self.assertNotIn("### p2", md)
+        self.assertNotIn("### p6", md)
+        txt = fetch_report.render_report_text(
+            data, exclude_phase_length=[2]
+        )
+        self.assertIn("abc", txt)
+        self.assertNotIn("### ", txt)
+        html = fetch_report.render_report_html(
+            data, exclude_persona_length=[2]
+        )
+        self.assertIn("<h3>ppp · bb</h3>", html)
+        self.assertNotIn("<h3>p2 · ", html)
+
+    def test_length_zero_and_missing_or_non_string_kept(self):
+        data = self._data()
+        self.assertEqual(
+            self._ids(data, exclude_persona_length=[0]),
+            [0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+        )
+        self.assertEqual(
+            self._ids(data, exclude_phase_length=[0]),
+            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+        )
+        self.assertEqual(
+            self._ids(data, exclude_content_length=[0]),
+            [1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+        )
+        ids = self._ids(
+            data,
+            exclude_persona_length=[2],
+            exclude_content_length=[0],
+        )
+        self.assertEqual(ids, [6, 11, 12, 15])
+        self.assertIn(11, self._ids(data, exclude_persona_length=[2]))
+        self.assertIn(12, self._ids(data, exclude_persona_length=[2]))
+        self.assertIn(15, self._ids(data, exclude_persona_length=[2]))
+
+    def test_repeatable_or_within_dimension_and_duplicates_allowed(self):
+        data = self._data()
+        self.assertEqual(
+            self._ids(data, exclude_persona_length=[0, 3]),
+            [0, 1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+        )
+        self.assertEqual(
+            self._ids(data, exclude_phase_length=[0, 3]),
+            [0, 1, 2, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+        )
+        self.assertEqual(
+            self._ids(data, exclude_content_length=[0, 5]),
+            [1, 2, 3, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+        )
+        self.assertEqual(
+            self._ids(data, exclude_persona_length=[2, 2]),
+            self._ids(data, exclude_persona_length=[2]),
+        )
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data,
+                exclude_persona_length=[2, 2],
+                exclude_content_length=[3, 0],
+            )
+        )
+        self.assertEqual(parsed["exclude_persona_length"], [2, 2])
+        self.assertEqual(parsed["exclude_content_length"], [3, 0])
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--check",
+                    "--format",
+                    "json",
+                    "--exclude-content-length",
+                    "0",
+                    "--exclude-content-length=3",
+                    "--exclude-content-length",
+                    "0",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            self.assertEqual(
+                summary["exclude_content_length"], [0, 3, 0]
+            )
+            self.assertEqual(
+                summary["discussions_total"],
+                len(
+                    self._ids(
+                        data, exclude_content_length=[0, 3, 0]
+                    )
+                ),
+            )
+
+    def test_cross_dimension_and_combination_with_other_filters(self):
+        data = self._data()
+        self.assertEqual(
+            self._ids(
+                data,
+                exclude_persona_length=[3],
+                exclude_phase_length=[1],
+            ),
+            [1, 2, 3, 4, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+        )
+        self.assertEqual(
+            self._ids(
+                data,
+                persona_length=[2],
+                exclude_content_length=[3],
+            ),
+            [0, 1, 3, 4, 5, 8, 9, 10],
+        )
+        self.assertEqual(
+            self._ids(
+                data,
+                persona_length=[2],
+                exclude_content_length=[3],
+                phase=["bb"],
+            ),
+            [1, 8, 9, 10],
+        )
+        self.assertEqual(
+            self._ids(
+                data,
+                phase_length=[2],
+                exclude_persona_length=[2],
+                content_length=[3],
+            ),
+            [6, 11, 12, 15],
+        )
+
+    def test_applied_before_dedupe_sort_reverse_offset_and_cap(self):
+        data = {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {"persona": "pa", "phase": "x", "content": "foo"},
+                {"persona": "pa", "phase": "x", "content": "foo"},
+                {"persona": "pb", "phase": "y", "content": "food"},
+                {"persona": "pc", "phase": "y", "content": "abc"},
+                {"persona": "pd", "phase": "z", "content": "xy"},
+                {"persona": "pe", "phase": "z", "content": "cat"},
+            ],
+        }
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data,
+                exclude_content_length=[3],
+                dedupe_discussions=True,
+                sort_discussions="persona",
+                reverse_discussions=True,
+                discussion_offset=1,
+                max_discussions=1,
+            )
+        )
+        self.assertEqual(parsed["discussions_total"], 2)
+        self.assertEqual(parsed["discussions_rendered"], 1)
+        self.assertEqual(
+            [d["persona"] for d in parsed["discussions"]], ["pb"]
+        )
+        self.assertEqual(parsed["exclude_content_length"], [3])
+        md = fetch_report.render_report(
+            data,
+            exclude_content_length=[3],
+            dedupe_discussions=True,
+            sort_discussions="persona",
+            reverse_discussions=True,
+            discussion_offset=1,
+            max_discussions=1,
+        )
+        self.assertIn("### pb", md)
+        self.assertNotIn("### pa", md)
+        self.assertNotIn("### pc", md)
+        self.assertIn("（另有 1 条记录未渲染）", md)
+
+    def test_formats_and_check_consistency(self):
+        data = self._data()
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            for fmt, fn in (
+                ("md", fetch_report.render_report),
+                ("txt", fetch_report.render_report_text),
+                ("html", fetch_report.render_report_html),
+                ("json", fetch_report.render_report_json),
+            ):
+                expected = fn(
+                    data,
+                    exclude_persona_length=[2],
+                    exclude_phase_length=[3],
+                    exclude_content_length=[3],
+                )
+                flags = (
+                    [
+                        "--exclude-persona-length",
+                        "2",
+                        "--exclude-phase-length",
+                        "3",
+                        "--exclude-content-length",
+                        "3",
+                    ],
+                    [
+                        "--exclude-persona-length=2",
+                        "--exclude-phase-length=3",
+                        "--exclude-content-length=3",
+                    ],
+                )
+                for extra in flags:
+                    with self.subTest(fmt=fmt, extra=extra):
+                        rc, stdout, stderr, _ = self._run(
+                            [
+                                "--input-json",
+                                str(path),
+                                "--format",
+                                fmt,
+                                "--stdout",
+                                *extra,
+                            ],
+                            td,
+                        )
+                        self.assertEqual(rc, 0, stderr)
+                        self.assertEqual(
+                            stdout, expected.rstrip("\n") + "\n"
+                        )
+                rc, stdout, stderr, _ = self._run(
+                    [
+                        "--input-json",
+                        str(path),
+                        "--check",
+                        "--format",
+                        fmt,
+                        *flags[1],
+                    ],
+                    td,
+                )
+                self.assertEqual(rc, 0, stderr)
+                summary = json.loads(stdout)
+                self.assertEqual(
+                    summary["discussions_total"],
+                    len(
+                        self._ids(
+                            data,
+                            exclude_persona_length=[2],
+                            exclude_phase_length=[3],
+                            exclude_content_length=[3],
+                        )
+                    ),
+                )
+                self.assertEqual(
+                    summary["discussions_rendered"],
+                    summary["discussions_total"],
+                )
+
+    def test_json_and_check_echo_only_when_set_and_unset_unchanged(self):
+        data = self._data()
+        plain = fetch_report.render_report_json(data)
+        parsed = json.loads(plain)
+        for key in (
+            "exclude_persona_length",
+            "exclude_phase_length",
+            "exclude_content_length",
+        ):
+            self.assertNotIn(key, parsed)
+        self.assertEqual(
+            plain,
+            fetch_report.render_report_json(
+                data,
+                exclude_persona_length=None,
+                exclude_phase_length=None,
+                exclude_content_length=None,
+            ),
+        )
+        for fn in (
+            fetch_report.render_report,
+            fetch_report.render_report_text,
+            fetch_report.render_report_html,
+        ):
+            self.assertEqual(
+                fn(data),
+                fn(
+                    data,
+                    exclude_persona_length=None,
+                    exclude_phase_length=None,
+                    exclude_content_length=None,
+                ),
+            )
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--check",
+                    "--format",
+                    "json",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            for key in (
+                "exclude_persona_length",
+                "exclude_phase_length",
+                "exclude_content_length",
+            ):
+                self.assertNotIn(key, summary)
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--check",
+                    "--format",
+                    "json",
+                    "--exclude-persona-length=2",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            self.assertEqual(summary["exclude_persona_length"], [2])
+            self.assertNotIn("exclude_phase_length", summary)
+            self.assertNotIn("exclude_content_length", summary)
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--format",
+                    "json",
+                    "--stdout",
+                    "--exclude-phase-length",
+                    "2",
+                    "--exclude-content-length=3",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            parsed = json.loads(stdout)
+            self.assertEqual(parsed["exclude_phase_length"], [2])
+            self.assertEqual(parsed["exclude_content_length"], [3])
+            self.assertNotIn("exclude_persona_length", parsed)
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--check",
+                    "--exclude-persona-length",
+                    "0",
+                    "--exclude-phase-length=0",
+                    "--exclude-content-length=0",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            self.assertEqual(summary["exclude_persona_length"], [0])
+            self.assertEqual(summary["exclude_phase_length"], [0])
+            self.assertEqual(summary["exclude_content_length"], [0])
+            self.assertFalse((Path(td) / "report.json").exists())
+
+    def test_invalid_cli_values_fail_with_error_usage_and_no_output(self):
+        data = self._data()
+        cases = []
+        for flag in (
+            "--exclude-persona-length",
+            "--exclude-phase-length",
+            "--exclude-content-length",
+        ):
+            cases += [
+                [flag, "-1"],
+                [f"{flag}=-1"],
+                [flag, "100001"],
+                [f"{flag}=100001"],
+                [flag, "abc"],
+                [f"{flag}=abc"],
+                [flag, "1.5"],
+                [flag, "+1"],
+                [flag, " 2"],
+                [f"{flag}=2 "],
+                [flag, ""],
+                [f"{flag}="],
+                [flag],
+                [flag, "--toc"],
+            ]
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            for extra in cases:
+                with self.subTest(extra=extra):
+                    rc, stdout, stderr, _ = self._run(
+                        ["--input-json", str(path), *extra], td
+                    )
+                    self.assertEqual(rc, 1)
+                    self.assertEqual(stdout, "")
+                    lines = stderr.splitlines()
+                    self.assertTrue(lines[0].startswith("error: "))
+                    self.assertIn("usage:", stderr)
+                    self.assertNotIn("Traceback", stderr)
+                    self.assertIn(extra[0].split("=", 1)[0], lines[0])
+                    self.assertFalse((Path(td) / "report.md").exists())
+            for extra in (
+                ["--exclude-persona-length", "1",
+                 "--exclude-persona-length=2"],
+                ["--exclude-content-length=0",
+                 "--exclude-phase-length", "100000"],
+            ):
+                with self.subTest(valid_repeat=extra):
+                    rc, stdout, stderr, _ = self._run(
+                        [
+                            "--input-json",
+                            str(path),
+                            "--check",
+                            "--format",
+                            "json",
+                            *extra,
+                        ],
+                        td,
+                    )
+                    self.assertEqual(rc, 0, stderr)
+                    self.assertTrue(json.loads(stdout)["ok"])
+
+    def test_function_layer_rejects_invalid_values(self):
+        data = self._data()
+        report = fetch_report.render_report(data)
+        invalid = (
+            {"exclude_persona_length": -1},
+            {"exclude_phase_length": 100001},
+            {"exclude_content_length": "2"},
+            {"exclude_persona_length": 2},
+            {"exclude_phase_length": []},
+            {"exclude_content_length": [True]},
+            {"exclude_persona_length": [2.0]},
+            {"exclude_phase_length": [2, -1]},
+            {"exclude_content_length": [2, 100001]},
+        )
+        for fn in (
+            fetch_report.render_report,
+            fetch_report.render_report_text,
+            fetch_report.render_report_html,
+            fetch_report.render_report_json,
+        ):
+            for kw in invalid:
+                with self.subTest(fn=fn.__name__, kw=kw):
+                    with self.assertRaises(ValueError):
+                        fn(data, **kw)
+        for kw in invalid:
+            with self.subTest(fn="summarize_report", kw=kw):
+                with self.assertRaises(ValueError):
+                    fetch_report.summarize_report(data, report, **kw)
+
+    def test_usage_and_readme_document_exclude_length_filters(self):
+        for flag in (
+            "--exclude-persona-length",
+            "--exclude-phase-length",
+            "--exclude-content-length",
+        ):
+            self.assertIn(f"{flag} N", fetch_report.USAGE)
+            self.assertIn(f"{flag}=N", fetch_report.USAGE)
+        self.assertIn("0-100000", fetch_report.USAGE)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        for name in (
+            "--exclude-persona-length",
+            "--exclude-phase-length",
+            "--exclude-content-length",
+            "exclude_persona_length",
+            "exclude_phase_length",
+            "exclude_content_length",
+        ):
+            self.assertIn(name, readme)
+
+
 class StartsWithFilterTests(unittest.TestCase):
     _run = OfflineInputTests._run
 
