@@ -612,6 +612,8 @@ def _filter_discussions(
     exclude_content=None,
     search=None,
     exclude_search=None,
+    search_starts_with=None,
+    exclude_search_starts_with=None,
     min_content_length=None,
     max_content_length=None,
     min_persona_length=None,
@@ -692,6 +694,8 @@ def _filter_discussions(
         and exclude_content is None
         and search is None
         and exclude_search is None
+        and search_starts_with is None
+        and exclude_search_starts_with is None
         and min_content_length is None
         and max_content_length is None
         and min_persona_length is None
@@ -774,6 +778,22 @@ def _filter_discussions(
             for term in exclude_search
         ]
         if exclude_search is not None
+        else None
+    )
+    search_starts_with_terms = (
+        [
+            term if case_sensitive_search else term.casefold()
+            for term in search_starts_with
+        ]
+        if search_starts_with is not None
+        else None
+    )
+    exclude_search_starts_with_terms = (
+        [
+            term if case_sensitive_search else term.casefold()
+            for term in exclude_search_starts_with
+        ]
+        if exclude_search_starts_with is not None
         else None
     )
     filtered = []
@@ -957,6 +977,30 @@ def _filter_discussions(
                 for haystack in haystacks
             ):
                 continue
+        if search_starts_with_terms is not None:
+            haystacks = [
+                d.get(field) if case_sensitive_search else d.get(field).casefold()
+                for field in ("persona", "phase", "content")
+                if isinstance(d.get(field), str)
+            ]
+            if not any(
+                haystack.startswith(term)
+                for term in search_starts_with_terms
+                for haystack in haystacks
+            ):
+                continue
+        if exclude_search_starts_with_terms is not None:
+            haystacks = [
+                d.get(field) if case_sensitive_search else d.get(field).casefold()
+                for field in ("persona", "phase", "content")
+                if isinstance(d.get(field), str)
+            ]
+            if any(
+                haystack.startswith(term)
+                for term in exclude_search_starts_with_terms
+                for haystack in haystacks
+            ):
+                continue
         if min_content_length is not None or max_content_length is not None:
             raw_content = d.get("content")
             if not isinstance(raw_content, str):
@@ -1062,6 +1106,8 @@ def render_report(
     sort_discussions=None,
     search=None,
     exclude_search=None,
+    search_starts_with=None,
+    exclude_search_starts_with=None,
     dedupe_discussions: bool = False,
     reverse_discussions: bool = False,
     discussion_offset=None,
@@ -1169,6 +1215,12 @@ def render_report(
     exclude_search = validate_filter_values(
         exclude_search, "exclude_search"
     )
+    search_starts_with = validate_filter_values(
+        search_starts_with, "search_starts_with"
+    )
+    exclude_search_starts_with = validate_filter_values(
+        exclude_search_starts_with, "exclude_search_starts_with"
+    )
     dedupe_discussions = validate_dedupe_discussions(dedupe_discussions)
     reverse_discussions = validate_reverse_discussions(reverse_discussions)
     case_sensitive_search = validate_case_sensitive_search(
@@ -1216,6 +1268,8 @@ def render_report(
                 exclude_content,
                 search,
                 exclude_search,
+                search_starts_with,
+                exclude_search_starts_with,
                 min_content_length,
                 max_content_length,
                 min_persona_length,
@@ -1337,6 +1391,8 @@ def render_report_text(
     sort_discussions=None,
     search=None,
     exclude_search=None,
+    search_starts_with=None,
+    exclude_search_starts_with=None,
     dedupe_discussions: bool = False,
     reverse_discussions: bool = False,
     discussion_offset=None,
@@ -1444,6 +1500,12 @@ def render_report_text(
     exclude_search = validate_filter_values(
         exclude_search, "exclude_search"
     )
+    search_starts_with = validate_filter_values(
+        search_starts_with, "search_starts_with"
+    )
+    exclude_search_starts_with = validate_filter_values(
+        exclude_search_starts_with, "exclude_search_starts_with"
+    )
     dedupe_discussions = validate_dedupe_discussions(dedupe_discussions)
     reverse_discussions = validate_reverse_discussions(reverse_discussions)
     case_sensitive_search = validate_case_sensitive_search(
@@ -1491,6 +1553,8 @@ def render_report_text(
                 exclude_content,
                 search,
                 exclude_search,
+                search_starts_with,
+                exclude_search_starts_with,
                 min_content_length,
                 max_content_length,
                 min_persona_length,
@@ -1623,6 +1687,8 @@ def render_report_html(
     sort_discussions=None,
     search=None,
     exclude_search=None,
+    search_starts_with=None,
+    exclude_search_starts_with=None,
     dedupe_discussions: bool = False,
     reverse_discussions: bool = False,
     discussion_offset=None,
@@ -1730,6 +1796,12 @@ def render_report_html(
     exclude_search = validate_filter_values(
         exclude_search, "exclude_search"
     )
+    search_starts_with = validate_filter_values(
+        search_starts_with, "search_starts_with"
+    )
+    exclude_search_starts_with = validate_filter_values(
+        exclude_search_starts_with, "exclude_search_starts_with"
+    )
     dedupe_discussions = validate_dedupe_discussions(dedupe_discussions)
     reverse_discussions = validate_reverse_discussions(reverse_discussions)
     case_sensitive_search = validate_case_sensitive_search(
@@ -1777,6 +1849,8 @@ def render_report_html(
                 exclude_content,
                 search,
                 exclude_search,
+                search_starts_with,
+                exclude_search_starts_with,
                 min_content_length,
                 max_content_length,
                 min_persona_length,
@@ -1942,6 +2016,8 @@ def render_report_json(
     sort_discussions=None,
     search=None,
     exclude_search=None,
+    search_starts_with=None,
+    exclude_search_starts_with=None,
     dedupe_discussions: bool = False,
     reverse_discussions: bool = False,
     discussion_offset=None,
@@ -2049,6 +2125,12 @@ def render_report_json(
     exclude_search = validate_filter_values(
         exclude_search, "exclude_search"
     )
+    search_starts_with = validate_filter_values(
+        search_starts_with, "search_starts_with"
+    )
+    exclude_search_starts_with = validate_filter_values(
+        exclude_search_starts_with, "exclude_search_starts_with"
+    )
     dedupe_discussions = validate_dedupe_discussions(dedupe_discussions)
     reverse_discussions = validate_reverse_discussions(reverse_discussions)
     case_sensitive_search = validate_case_sensitive_search(
@@ -2108,6 +2190,8 @@ def render_report_json(
                 exclude_content,
                 search,
                 exclude_search,
+                search_starts_with,
+                exclude_search_starts_with,
                 min_content_length,
                 max_content_length,
                 min_persona_length,
@@ -2231,6 +2315,10 @@ def render_report_json(
         report["search_filter"] = search
     if exclude_search is not None:
         report["exclude_search_filter"] = exclude_search
+    if search_starts_with is not None:
+        report["search_starts_with"] = search_starts_with
+    if exclude_search_starts_with is not None:
+        report["exclude_search_starts_with"] = exclude_search_starts_with
     if dedupe_discussions:
         report["dedupe_discussions"] = True
     if reverse_discussions:
@@ -2281,6 +2369,8 @@ def summarize_report(
     sort_discussions=None,
     search=None,
     exclude_search=None,
+    search_starts_with=None,
+    exclude_search_starts_with=None,
     dedupe_discussions: bool = False,
     reverse_discussions: bool = False,
     discussion_offset=None,
@@ -2393,6 +2483,12 @@ def summarize_report(
     exclude_search = validate_filter_values(
         exclude_search, "exclude_search"
     )
+    search_starts_with = validate_filter_values(
+        search_starts_with, "search_starts_with"
+    )
+    exclude_search_starts_with = validate_filter_values(
+        exclude_search_starts_with, "exclude_search_starts_with"
+    )
     dedupe_discussions = validate_dedupe_discussions(dedupe_discussions)
     reverse_discussions = validate_reverse_discussions(reverse_discussions)
     case_sensitive_search = validate_case_sensitive_search(
@@ -2457,6 +2553,8 @@ def summarize_report(
                 exclude_content,
                 search,
                 exclude_search,
+                search_starts_with,
+                exclude_search_starts_with,
                 min_content_length,
                 max_content_length,
                 min_persona_length,
@@ -2559,6 +2657,10 @@ def summarize_report(
         summary["search_filter"] = search
     if exclude_search is not None:
         summary["exclude_search_filter"] = exclude_search
+    if search_starts_with is not None:
+        summary["search_starts_with"] = search_starts_with
+    if exclude_search_starts_with is not None:
+        summary["exclude_search_starts_with"] = exclude_search_starts_with
     if dedupe_discussions:
         summary["dedupe_discussions"] = True
     if reverse_discussions:
@@ -2886,12 +2988,30 @@ options:
                        match; also accepts --exclude-search=TEXT); applied
                        after --search and with the other filters before
                        --max-discussions
+  --search-starts-with TEXT
+                       only render discussions where at least one string
+                       raw persona, phase, or content field starts with at
+                       least one TEXT (case-insensitive prefix; repeatable;
+                       multiple terms are OR-ed; non-string fields never
+                       match; also accepts --search-starts-with=TEXT);
+                       applied with the other filters before --max-discussions
+  --exclude-search-starts-with TEXT
+                       exclude discussions where any string raw persona,
+                       phase, or content field starts with any TEXT
+                       (case-insensitive prefix; repeatable; multiple terms
+                       are OR-ed, any match excludes; non-string fields never
+                       match; also accepts
+                       --exclude-search-starts-with=TEXT); applied after
+                       --search-starts-with and with the other filters before
+                       --max-discussions
   --case-sensitive-search
-                       make --search and --exclude-search match literal
-                       case-sensitive substrings of raw persona, phase, or
-                       content instead of casefold-insensitively; boolean
-                       flag, no value; applied with all filters before
-                       dedupe, sorting, reversal, offset and --max-discussions
+                       make --search, --exclude-search,
+                       --search-starts-with and --exclude-search-starts-with
+                       match literal case-sensitive substrings or prefixes of
+                       raw persona, phase, or content instead of
+                       casefold-insensitively; boolean flag, no value; applied
+                       with all filters before dedupe, sorting, reversal,
+                       offset and --max-discussions
   --dedupe-discussions drop exact duplicate discussions by raw
                        (persona, phase, content) strings, keeping the
                        first occurrence (case-sensitive; entries with a
@@ -3071,6 +3191,8 @@ def _parse_args(args):
     sort_discussions = None
     search_filter = []
     exclude_search_filter = []
+    search_starts_with_filter = []
+    exclude_search_starts_with_filter = []
     dedupe_discussions = False
     reverse_discussions = False
     case_sensitive_search = False
@@ -3633,6 +3755,40 @@ def _parse_args(args):
                 raise ValueError("--exclude-search requires a value")
             exclude_search_filter.append(value)
             i += 1
+        elif arg == "--search-starts-with":
+            if (
+                i + 1 >= len(args)
+                or not args[i + 1]
+                or args[i + 1].startswith("--")
+            ):
+                raise ValueError("--search-starts-with requires a value")
+            search_starts_with_filter.append(args[i + 1])
+            i += 2
+        elif arg.startswith("--search-starts-with="):
+            value = arg.split("=", 1)[1]
+            if not value:
+                raise ValueError("--search-starts-with requires a value")
+            search_starts_with_filter.append(value)
+            i += 1
+        elif arg == "--exclude-search-starts-with":
+            if (
+                i + 1 >= len(args)
+                or not args[i + 1]
+                or args[i + 1].startswith("--")
+            ):
+                raise ValueError(
+                    "--exclude-search-starts-with requires a value"
+                )
+            exclude_search_starts_with_filter.append(args[i + 1])
+            i += 2
+        elif arg.startswith("--exclude-search-starts-with="):
+            value = arg.split("=", 1)[1]
+            if not value:
+                raise ValueError(
+                    "--exclude-search-starts-with requires a value"
+                )
+            exclude_search_starts_with_filter.append(value)
+            i += 1
         elif arg == "--dedupe-discussions":
             if dedupe_discussions:
                 raise ValueError(
@@ -4083,6 +4239,8 @@ def _parse_args(args):
         sort_discussions,
         search_filter or None,
         exclude_search_filter or None,
+        search_starts_with_filter or None,
+        exclude_search_starts_with_filter or None,
         dedupe_discussions,
         reverse_discussions,
         case_sensitive_search,
@@ -4143,6 +4301,8 @@ def main(argv=None) -> int:
             requested_sort_discussions,
             requested_search,
             requested_exclude_search,
+            requested_search_starts_with,
+            requested_exclude_search_starts_with,
             requested_dedupe_discussions,
             requested_reverse_discussions,
             requested_case_sensitive_search,
@@ -4234,6 +4394,10 @@ def main(argv=None) -> int:
                 sort_discussions=requested_sort_discussions,
                 search=requested_search,
                 exclude_search=requested_exclude_search,
+                search_starts_with=requested_search_starts_with,
+                exclude_search_starts_with=(
+                    requested_exclude_search_starts_with
+                ),
                 dedupe_discussions=requested_dedupe_discussions,
                 reverse_discussions=requested_reverse_discussions,
                 case_sensitive_search=requested_case_sensitive_search,
@@ -4298,6 +4462,10 @@ def main(argv=None) -> int:
                 sort_discussions=requested_sort_discussions,
                 search=requested_search,
                 exclude_search=requested_exclude_search,
+                search_starts_with=requested_search_starts_with,
+                exclude_search_starts_with=(
+                    requested_exclude_search_starts_with
+                ),
                 dedupe_discussions=requested_dedupe_discussions,
                 reverse_discussions=requested_reverse_discussions,
                 case_sensitive_search=requested_case_sensitive_search,
@@ -4361,6 +4529,10 @@ def main(argv=None) -> int:
                 sort_discussions=requested_sort_discussions,
                 search=requested_search,
                 exclude_search=requested_exclude_search,
+                search_starts_with=requested_search_starts_with,
+                exclude_search_starts_with=(
+                    requested_exclude_search_starts_with
+                ),
                 dedupe_discussions=requested_dedupe_discussions,
                 reverse_discussions=requested_reverse_discussions,
                 case_sensitive_search=requested_case_sensitive_search,
@@ -4425,6 +4597,10 @@ def main(argv=None) -> int:
                 sort_discussions=requested_sort_discussions,
                 search=requested_search,
                 exclude_search=requested_exclude_search,
+                search_starts_with=requested_search_starts_with,
+                exclude_search_starts_with=(
+                    requested_exclude_search_starts_with
+                ),
                 dedupe_discussions=requested_dedupe_discussions,
                 reverse_discussions=requested_reverse_discussions,
                 case_sensitive_search=requested_case_sensitive_search,
@@ -4490,6 +4666,10 @@ def main(argv=None) -> int:
                 sort_discussions=requested_sort_discussions,
                 search=requested_search,
                 exclude_search=requested_exclude_search,
+                search_starts_with=requested_search_starts_with,
+                exclude_search_starts_with=(
+                    requested_exclude_search_starts_with
+                ),
                 dedupe_discussions=requested_dedupe_discussions,
                 reverse_discussions=requested_reverse_discussions,
                 case_sensitive_search=requested_case_sensitive_search,
