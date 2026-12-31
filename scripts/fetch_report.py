@@ -43,6 +43,7 @@ MAX_BODY_CHARS_LIMIT = 100000
 MAX_CONTENT_LENGTH_LIMIT = 100000
 MAX_PERSONA_LENGTH_LIMIT = 100000
 MAX_PHASE_LENGTH_LIMIT = 100000
+MAX_SEARCH_LENGTH_LIMIT = 100000
 TRUNCATION_MARKER = "…（已截断）"
 
 _WHITESPACE_CONTROL_RE = re.compile(r"[\s\x00-\x1f\x7f-\x9f]+")
@@ -450,6 +451,44 @@ def validate_phase_length_bounds(min_phase_length, max_phase_length):
         )
 
 
+def validate_min_search_length(value):
+    """Validate an optional minimum search length of 0..100000 inclusive."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(
+            "min_search_length must be an integer between 0 and 100000"
+        )
+    if value < 0 or value > MAX_SEARCH_LENGTH_LIMIT:
+        raise ValueError("min_search_length must be between 0 and 100000")
+    return value
+
+
+def validate_max_search_length(value):
+    """Validate an optional maximum search length of 0..100000 inclusive."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(
+            "max_search_length must be an integer between 0 and 100000"
+        )
+    if value < 0 or value > MAX_SEARCH_LENGTH_LIMIT:
+        raise ValueError("max_search_length must be between 0 and 100000")
+    return value
+
+
+def validate_search_length_bounds(min_search_length, max_search_length):
+    """Reject a minimum search length greater than a maximum one."""
+    if (
+        min_search_length is not None
+        and max_search_length is not None
+        and min_search_length > max_search_length
+    ):
+        raise ValueError(
+            "min_search_length must not exceed max_search_length"
+        )
+
+
 def validate_exact_length_filter_values(value, name: str):
     """Validate an optional exact-length filter list of integers 0..100000."""
     if value is None:
@@ -622,6 +661,8 @@ def _filter_discussions(
     max_persona_length=None,
     min_phase_length=None,
     max_phase_length=None,
+    min_search_length=None,
+    max_search_length=None,
     persona_length=None,
     phase_length=None,
     content_length=None,
@@ -688,10 +729,12 @@ def _filter_discussions(
     Exclude-length values are OR-ed within a dimension and AND-ed across
     dimensions (drop if any enabled dimension matches); missing or non-string
     fields are never excluded and an empty string has length 0.
-    Search-length values match when any string raw persona, phase, or content
-    field has a length equal to any listed value; exclude-search-length drops
-    when any such field matches. Missing or non-string fields never match and
-    are never excluded.
+    Search-length bounds match when any string raw persona, phase, or content
+    field has a length satisfying both set bounds for that same field; missing
+    or non-string fields never satisfy them. Search-length values match when
+    any string raw persona, phase, or content field has a length equal to any
+    listed value; exclude-search-length drops when any such field matches.
+    Missing or non-string fields never match and are never excluded.
     """
     if (
         persona is None
@@ -712,6 +755,8 @@ def _filter_discussions(
         and max_persona_length is None
         and min_phase_length is None
         and max_phase_length is None
+        and min_search_length is None
+        and max_search_length is None
         and persona_length is None
         and phase_length is None
         and content_length is None
@@ -1148,6 +1193,30 @@ def _filter_discussions(
                 and len(raw_content) in exclude_content_length_values
             ):
                 continue
+        if min_search_length is not None or max_search_length is not None:
+            matched_search_bounds = False
+            for raw in (
+                d.get("persona"),
+                d.get("phase"),
+                d.get("content"),
+            ):
+                if not isinstance(raw, str):
+                    continue
+                raw_length = len(raw)
+                if (
+                    (
+                        min_search_length is None
+                        or raw_length >= min_search_length
+                    )
+                    and (
+                        max_search_length is None
+                        or raw_length <= max_search_length
+                    )
+                ):
+                    matched_search_bounds = True
+                    break
+            if not matched_search_bounds:
+                continue
         if (
             search_length_values is not None
             or exclude_search_length_values is not None
@@ -1201,6 +1270,8 @@ def render_report(
     max_persona_length=None,
     min_phase_length=None,
     max_phase_length=None,
+    min_search_length=None,
+    max_search_length=None,
     persona_length=None,
     phase_length=None,
     content_length=None,
@@ -1329,6 +1400,9 @@ def render_report(
     min_phase_length = validate_min_phase_length(min_phase_length)
     max_phase_length = validate_max_phase_length(max_phase_length)
     validate_phase_length_bounds(min_phase_length, max_phase_length)
+    min_search_length = validate_min_search_length(min_search_length)
+    max_search_length = validate_max_search_length(max_search_length)
+    validate_search_length_bounds(min_search_length, max_search_length)
     persona_length = validate_exact_length_filter_values(
         persona_length, "persona_length"
     )
@@ -1376,6 +1450,8 @@ def render_report(
                 max_persona_length,
                 min_phase_length,
                 max_phase_length,
+                min_search_length,
+                max_search_length,
                 persona_length,
                 phase_length,
                 content_length,
@@ -1506,6 +1582,8 @@ def render_report_text(
     max_persona_length=None,
     min_phase_length=None,
     max_phase_length=None,
+    min_search_length=None,
+    max_search_length=None,
     persona_length=None,
     phase_length=None,
     content_length=None,
@@ -1634,6 +1712,9 @@ def render_report_text(
     min_phase_length = validate_min_phase_length(min_phase_length)
     max_phase_length = validate_max_phase_length(max_phase_length)
     validate_phase_length_bounds(min_phase_length, max_phase_length)
+    min_search_length = validate_min_search_length(min_search_length)
+    max_search_length = validate_max_search_length(max_search_length)
+    validate_search_length_bounds(min_search_length, max_search_length)
     persona_length = validate_exact_length_filter_values(
         persona_length, "persona_length"
     )
@@ -1681,6 +1762,8 @@ def render_report_text(
                 max_persona_length,
                 min_phase_length,
                 max_phase_length,
+                min_search_length,
+                max_search_length,
                 persona_length,
                 phase_length,
                 content_length,
@@ -1822,6 +1905,8 @@ def render_report_html(
     max_persona_length=None,
     min_phase_length=None,
     max_phase_length=None,
+    min_search_length=None,
+    max_search_length=None,
     persona_length=None,
     phase_length=None,
     content_length=None,
@@ -1950,6 +2035,9 @@ def render_report_html(
     min_phase_length = validate_min_phase_length(min_phase_length)
     max_phase_length = validate_max_phase_length(max_phase_length)
     validate_phase_length_bounds(min_phase_length, max_phase_length)
+    min_search_length = validate_min_search_length(min_search_length)
+    max_search_length = validate_max_search_length(max_search_length)
+    validate_search_length_bounds(min_search_length, max_search_length)
     persona_length = validate_exact_length_filter_values(
         persona_length, "persona_length"
     )
@@ -1997,6 +2085,8 @@ def render_report_html(
                 max_persona_length,
                 min_phase_length,
                 max_phase_length,
+                min_search_length,
+                max_search_length,
                 persona_length,
                 phase_length,
                 content_length,
@@ -2171,6 +2261,8 @@ def render_report_json(
     max_persona_length=None,
     min_phase_length=None,
     max_phase_length=None,
+    min_search_length=None,
+    max_search_length=None,
     persona_length=None,
     phase_length=None,
     content_length=None,
@@ -2296,6 +2388,8 @@ def render_report_json(
     max_persona_provided = max_persona_length is not None
     min_phase_provided = min_phase_length is not None
     max_phase_provided = max_phase_length is not None
+    min_search_provided = min_search_length is not None
+    max_search_provided = max_search_length is not None
     persona_length_provided = persona_length is not None
     phase_length_provided = phase_length is not None
     content_length_provided = content_length is not None
@@ -2313,6 +2407,9 @@ def render_report_json(
     min_phase_length = validate_min_phase_length(min_phase_length)
     max_phase_length = validate_max_phase_length(max_phase_length)
     validate_phase_length_bounds(min_phase_length, max_phase_length)
+    min_search_length = validate_min_search_length(min_search_length)
+    max_search_length = validate_max_search_length(max_search_length)
+    validate_search_length_bounds(min_search_length, max_search_length)
     persona_length = validate_exact_length_filter_values(
         persona_length, "persona_length"
     )
@@ -2360,6 +2457,8 @@ def render_report_json(
                 max_persona_length,
                 min_phase_length,
                 max_phase_length,
+                min_search_length,
+                max_search_length,
                 persona_length,
                 phase_length,
                 content_length,
@@ -2507,6 +2606,10 @@ def render_report_json(
         report["min_phase_length"] = min_phase_length
     if max_phase_provided:
         report["max_phase_length"] = max_phase_length
+    if min_search_provided:
+        report["min_search_length"] = min_search_length
+    if max_search_provided:
+        report["max_search_length"] = max_search_length
     if persona_length_provided:
         report["persona_length"] = persona_length
     if phase_length_provided:
@@ -2554,6 +2657,8 @@ def summarize_report(
     max_persona_length=None,
     min_phase_length=None,
     max_phase_length=None,
+    min_search_length=None,
+    max_search_length=None,
     persona_length=None,
     phase_length=None,
     content_length=None,
@@ -2684,6 +2789,8 @@ def summarize_report(
     max_persona_provided = max_persona_length is not None
     min_phase_provided = min_phase_length is not None
     max_phase_provided = max_phase_length is not None
+    min_search_provided = min_search_length is not None
+    max_search_provided = max_search_length is not None
     persona_length_provided = persona_length is not None
     phase_length_provided = phase_length is not None
     content_length_provided = content_length is not None
@@ -2701,6 +2808,9 @@ def summarize_report(
     min_phase_length = validate_min_phase_length(min_phase_length)
     max_phase_length = validate_max_phase_length(max_phase_length)
     validate_phase_length_bounds(min_phase_length, max_phase_length)
+    min_search_length = validate_min_search_length(min_search_length)
+    max_search_length = validate_max_search_length(max_search_length)
+    validate_search_length_bounds(min_search_length, max_search_length)
     persona_length = validate_exact_length_filter_values(
         persona_length, "persona_length"
     )
@@ -2753,6 +2863,8 @@ def summarize_report(
                 max_persona_length,
                 min_phase_length,
                 max_phase_length,
+                min_search_length,
+                max_search_length,
                 persona_length,
                 phase_length,
                 content_length,
@@ -2879,6 +2991,10 @@ def summarize_report(
         summary["min_phase_length"] = min_phase_length
     if max_phase_provided:
         summary["max_phase_length"] = max_phase_length
+    if min_search_provided:
+        summary["min_search_length"] = min_search_length
+    if max_search_provided:
+        summary["max_search_length"] = max_search_length
     if persona_length_provided:
         summary["persona_length"] = persona_length
     if phase_length_provided:
@@ -3374,6 +3490,28 @@ options:
                        filters using AND before dedupe, sorting, reversal,
                        offset and --max-discussions; also accepts
                        --exclude-search-length=N)
+  --min-search-length N
+                       only render discussions where any string raw
+                       persona, phase, or content field length is at least
+                       N (0-100000 inclusive, combined with
+                       --max-search-length on the same field; missing or
+                       non-string fields never match; empty string has
+                       length 0; raw length without whitespace folding or
+                       --max-body-chars truncation; combines with all other
+                       filters using AND before dedupe, sorting, reversal,
+                       offset and --max-discussions; also accepts
+                       --min-search-length=N)
+  --max-search-length N
+                       only render discussions where any string raw
+                       persona, phase, or content field length is at most
+                       N (0-100000 inclusive, combined with
+                       --min-search-length on the same field; missing or
+                       non-string fields never match; empty string has
+                       length 0; raw length without whitespace folding or
+                       --max-body-chars truncation; combines with all other
+                       filters using AND before dedupe, sorting, reversal,
+                       offset and --max-discussions; also accepts
+                       --max-search-length=N)
   --stdout             write the rendered output to stdout instead of
                        creating report.md, report.html, report.txt, or
                        report.json
@@ -3444,6 +3582,8 @@ def _parse_args(args):
     max_persona_length = None
     min_phase_length = None
     max_phase_length = None
+    min_search_length = None
+    max_search_length = None
     persona_length_filter = []
     phase_length_filter = []
     content_length_filter = []
@@ -4359,6 +4499,82 @@ def _parse_args(args):
                     "--max-phase-length must be an integer between 0 and 100000"
                 ) from exc
             i += 1
+        elif arg == "--min-search-length":
+            if i + 1 >= len(args) or not args[i + 1] or args[i + 1].startswith("--"):
+                raise ValueError("--min-search-length requires a value")
+            if min_search_length is not None:
+                raise ValueError(
+                    "--min-search-length specified more than once"
+                )
+            raw = args[i + 1]
+            if not re.fullmatch(r"-?[0-9]+", raw):
+                raise ValueError(
+                    "--min-search-length must be an integer between 0 and 100000"
+                )
+            try:
+                min_search_length = validate_min_search_length(int(raw))
+            except ValueError as exc:
+                raise ValueError(
+                    "--min-search-length must be an integer between 0 and 100000"
+                ) from exc
+            i += 2
+        elif arg.startswith("--min-search-length="):
+            if min_search_length is not None:
+                raise ValueError(
+                    "--min-search-length specified more than once"
+                )
+            raw = arg.split("=", 1)[1]
+            if not raw:
+                raise ValueError("--min-search-length requires a value")
+            if not re.fullmatch(r"-?[0-9]+", raw):
+                raise ValueError(
+                    "--min-search-length must be an integer between 0 and 100000"
+                )
+            try:
+                min_search_length = validate_min_search_length(int(raw))
+            except ValueError as exc:
+                raise ValueError(
+                    "--min-search-length must be an integer between 0 and 100000"
+                ) from exc
+            i += 1
+        elif arg == "--max-search-length":
+            if i + 1 >= len(args) or not args[i + 1] or args[i + 1].startswith("--"):
+                raise ValueError("--max-search-length requires a value")
+            if max_search_length is not None:
+                raise ValueError(
+                    "--max-search-length specified more than once"
+                )
+            raw = args[i + 1]
+            if not re.fullmatch(r"-?[0-9]+", raw):
+                raise ValueError(
+                    "--max-search-length must be an integer between 0 and 100000"
+                )
+            try:
+                max_search_length = validate_max_search_length(int(raw))
+            except ValueError as exc:
+                raise ValueError(
+                    "--max-search-length must be an integer between 0 and 100000"
+                ) from exc
+            i += 2
+        elif arg.startswith("--max-search-length="):
+            if max_search_length is not None:
+                raise ValueError(
+                    "--max-search-length specified more than once"
+                )
+            raw = arg.split("=", 1)[1]
+            if not raw:
+                raise ValueError("--max-search-length requires a value")
+            if not re.fullmatch(r"-?[0-9]+", raw):
+                raise ValueError(
+                    "--max-search-length must be an integer between 0 and 100000"
+                )
+            try:
+                max_search_length = validate_max_search_length(int(raw))
+            except ValueError as exc:
+                raise ValueError(
+                    "--max-search-length must be an integer between 0 and 100000"
+                ) from exc
+            i += 1
         elif arg in (
             "--persona-length",
             "--phase-length",
@@ -4508,6 +4724,14 @@ def _parse_args(args):
         raise ValueError(
             "--min-phase-length must not exceed --max-phase-length"
         )
+    if (
+        min_search_length is not None
+        and max_search_length is not None
+        and min_search_length > max_search_length
+    ):
+        raise ValueError(
+            "--min-search-length must not exceed --max-search-length"
+        )
     return (
         input_json,
         positionals,
@@ -4542,6 +4766,8 @@ def _parse_args(args):
         max_persona_length,
         min_phase_length,
         max_phase_length,
+        min_search_length,
+        max_search_length,
         persona_length_filter or None,
         phase_length_filter or None,
         content_length_filter or None,
@@ -4608,6 +4834,8 @@ def main(argv=None) -> int:
             requested_max_persona_length,
             requested_min_phase_length,
             requested_max_phase_length,
+            requested_min_search_length,
+            requested_max_search_length,
             requested_persona_length,
             requested_phase_length,
             requested_content_length,
@@ -4709,6 +4937,8 @@ def main(argv=None) -> int:
                 max_persona_length=requested_max_persona_length,
                 min_phase_length=requested_min_phase_length,
                 max_phase_length=requested_max_phase_length,
+                min_search_length=requested_min_search_length,
+                max_search_length=requested_max_search_length,
                 persona_length=requested_persona_length,
                 phase_length=requested_phase_length,
                 content_length=requested_content_length,
@@ -4783,6 +5013,8 @@ def main(argv=None) -> int:
                 max_persona_length=requested_max_persona_length,
                 min_phase_length=requested_min_phase_length,
                 max_phase_length=requested_max_phase_length,
+                min_search_length=requested_min_search_length,
+                max_search_length=requested_max_search_length,
                 persona_length=requested_persona_length,
                 phase_length=requested_phase_length,
                 content_length=requested_content_length,
@@ -4856,6 +5088,8 @@ def main(argv=None) -> int:
                 max_persona_length=requested_max_persona_length,
                 min_phase_length=requested_min_phase_length,
                 max_phase_length=requested_max_phase_length,
+                min_search_length=requested_min_search_length,
+                max_search_length=requested_max_search_length,
                 persona_length=requested_persona_length,
                 phase_length=requested_phase_length,
                 content_length=requested_content_length,
@@ -4930,6 +5164,8 @@ def main(argv=None) -> int:
                 max_persona_length=requested_max_persona_length,
                 min_phase_length=requested_min_phase_length,
                 max_phase_length=requested_max_phase_length,
+                min_search_length=requested_min_search_length,
+                max_search_length=requested_max_search_length,
                 persona_length=requested_persona_length,
                 phase_length=requested_phase_length,
                 content_length=requested_content_length,
@@ -5005,6 +5241,8 @@ def main(argv=None) -> int:
                 max_persona_length=requested_max_persona_length,
                 min_phase_length=requested_min_phase_length,
                 max_phase_length=requested_max_phase_length,
+                min_search_length=requested_min_search_length,
+                max_search_length=requested_max_search_length,
                 persona_length=requested_persona_length,
                 phase_length=requested_phase_length,
                 content_length=requested_content_length,
