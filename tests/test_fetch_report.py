@@ -12380,5 +12380,666 @@ class ContentExactFilterTests(unittest.TestCase):
         self.assertIn("`exclude_content`", readme)
 
 
+class SearchLengthFilterTests(unittest.TestCase):
+    _run = OfflineInputTests._run
+
+    def _data(self):
+        return {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {"id": 0, "persona": "aa", "phase": "bbb", "content": "cccc"},
+                {"id": 1, "persona": "ddddd", "phase": "ee", "content": "fff"},
+                {"id": 2, "persona": "gggg", "phase": "hhhhh", "content": "i"},
+                {"id": 3, "persona": "", "phase": "jj", "content": ""},
+                {"id": 4, "persona": "kkk", "phase": "llll", "content": "mmmmm"},
+                {"id": 5, "persona": "nn", "phase": "o", "content": "pp"},
+                {"id": 6, "phase": "qqq"},
+                {"id": 7, "persona": 123, "phase": None, "content": "rrrr"},
+                {"id": 8, "persona": None, "phase": 123, "content": 456},
+                {"id": 9, "persona": "ss", "phase": None, "content": 123},
+                {
+                    "id": 10,
+                    "persona": "t  t",
+                    "phase": "u\nu",
+                    "content": "v  v  v",
+                },
+            ],
+        }
+
+    def _input(self, td, data):
+        path = Path(td) / "input.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return path
+
+    def _ids(self, data, **kw):
+        return [
+            d["id"]
+            for d in fetch_report._filter_discussions(
+                data["discussions"], **kw
+            )
+        ]
+
+    def test_any_field_match_or_within_dimension_and_zero(self):
+        data = self._data()
+        self.assertEqual(self._ids(data, search_length=[2]), [0, 1, 3, 5, 9])
+        self.assertEqual(
+            self._ids(data, search_length=[3]), [0, 1, 4, 6, 10]
+        )
+        self.assertEqual(
+            self._ids(data, search_length=[4]), [0, 2, 4, 7, 10]
+        )
+        self.assertEqual(self._ids(data, search_length=[5]), [1, 2, 4])
+        self.assertEqual(self._ids(data, search_length=[1]), [2, 5])
+        self.assertEqual(self._ids(data, search_length=[0]), [3])
+        self.assertEqual(self._ids(data, search_length=[7]), [10])
+        self.assertEqual(self._ids(data, search_length=[6]), [])
+        self.assertEqual(
+            self._ids(data, search_length=[0, 5, 7]), [1, 2, 3, 4, 10]
+        )
+        self.assertEqual(
+            self._ids(data, search_length=[2, 5]), [0, 1, 2, 3, 4, 5, 9]
+        )
+        self.assertEqual(
+            self._ids(data, search_length=[2, 2]),
+            self._ids(data, search_length=[2]),
+        )
+        parsed = json.loads(
+            fetch_report.render_report_json(data, search_length=[0, 5, 0])
+        )
+        self.assertEqual(parsed["discussions_total"], 4)
+        self.assertEqual(parsed["search_length"], [0, 5, 0])
+        md = fetch_report.render_report(data, search_length=[0])
+        self.assertIn("###  · jj", md)
+        self.assertNotIn("### aa", md)
+        txt = fetch_report.render_report_text(data, search_length=[5])
+        self.assertIn("ddddd · ee", txt)
+        self.assertNotIn("aaa", txt)
+        html = fetch_report.render_report_html(data, search_length=[1])
+        self.assertIn("<h3>gggg · hhhhh</h3>", html)
+        self.assertNotIn("aa · bbb", html)
+
+    def test_missing_non_string_and_raw_length_scaling(self):
+        data = self._data()
+        self.assertEqual(self._ids(data, search_length=[0]), [3])
+        self.assertNotIn(8, self._ids(data, search_length=[0]))
+        for n in (0, 1, 2, 3, 4, 5, 7):
+            self.assertNotIn(8, self._ids(data, search_length=[n]))
+        raw = {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {
+                    "persona": "t  t",
+                    "phase": "u\nu",
+                    "content": "v  v  v",
+                },
+                {"persona": "tt", "phase": "u u", "content": "v v v"},
+            ],
+        }
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                raw, search_length=[4, 7], max_body_chars=1
+            )
+        )
+        self.assertEqual(parsed["discussions_total"], 1)
+        self.assertEqual(parsed["discussions_rendered"], 1)
+        self.assertEqual(
+            parsed["discussions"][0],
+            {
+                "persona": "t t",
+                "phase": "u u",
+                "content": "v…（已截断）",
+            },
+        )
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                raw, search_length=[2, 5], max_body_chars=1
+            )
+        )
+        self.assertEqual(parsed["discussions_total"], 1)
+        self.assertEqual(parsed["discussions"][0]["persona"], "tt")
+        parsed = json.loads(
+            fetch_report.render_report_json(raw, search_length=[3])
+        )
+        self.assertEqual(parsed["discussions_total"], 2)
+
+    def test_combined_with_other_filters_dedupe_sort_offset_and_cap(self):
+        data = self._data()
+        self.assertEqual(
+            self._ids(
+                data,
+                search_length=[4],
+                phase_contains=["l"],
+            ),
+            [4],
+        )
+        self.assertEqual(
+            self._ids(
+                data,
+                search_length=[3],
+                persona_starts_with=["k"],
+            ),
+            [4],
+        )
+        self.assertEqual(
+            self._ids(
+                data,
+                search_length=[2],
+                content_length=[2],
+            ),
+            [5],
+        )
+        self.assertEqual(
+            self._ids(
+                data,
+                search_length=[2],
+                exclude_phase=["jj"],
+            ),
+            [0, 1, 5, 9],
+        )
+        self.assertEqual(
+            self._ids(
+                data,
+                search_length=[3],
+                exclude_search_length=[5],
+            ),
+            [0, 6, 10],
+        )
+        self.assertEqual(
+            self._ids(
+                data,
+                search_length=[2, 3],
+                exclude_search_length=[3],
+            ),
+            [3, 5, 9],
+        )
+        data = {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {"persona": "pa", "phase": "x", "content": "foo"},
+                {"persona": "pa", "phase": "x", "content": "foo"},
+                {"persona": "pb", "phase": "y", "content": "food"},
+                {"persona": "pc", "phase": "y", "content": "abc"},
+                {"persona": "pd", "phase": "z", "content": "xy"},
+                {"persona": "pe", "phase": "z", "content": "cat"},
+            ],
+        }
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data,
+                search_length=[3],
+                dedupe_discussions=True,
+                sort_discussions="persona",
+                reverse_discussions=True,
+                discussion_offset=1,
+                max_discussions=1,
+            )
+        )
+        self.assertEqual(parsed["discussions_total"], 3)
+        self.assertEqual(parsed["discussions_rendered"], 1)
+        self.assertEqual(
+            [d["persona"] for d in parsed["discussions"]], ["pc"]
+        )
+        self.assertEqual(parsed["search_length"], [3])
+        md = fetch_report.render_report(
+            data,
+            search_length=[3],
+            dedupe_discussions=True,
+            sort_discussions="persona",
+            reverse_discussions=True,
+            discussion_offset=1,
+            max_discussions=1,
+        )
+        self.assertIn("### pc", md)
+        self.assertNotIn("### pa", md)
+        self.assertIn("（另有 2 条记录未渲染）", md)
+
+    def test_formats_check_and_unset_byte_identical(self):
+        data = self._data()
+        plain = fetch_report.render_report_json(data)
+        parsed = json.loads(plain)
+        self.assertNotIn("search_length", parsed)
+        self.assertNotIn("exclude_search_length", parsed)
+        self.assertEqual(
+            plain,
+            fetch_report.render_report_json(
+                data, search_length=None, exclude_search_length=None
+            ),
+        )
+        for fn in (
+            fetch_report.render_report,
+            fetch_report.render_report_text,
+            fetch_report.render_report_html,
+        ):
+            self.assertEqual(
+                fn(data),
+                fn(data, search_length=None, exclude_search_length=None),
+            )
+        summary = fetch_report.summarize_report(
+            data, fetch_report.render_report(data)
+        )
+        self.assertNotIn("search_length", summary)
+        self.assertNotIn("exclude_search_length", summary)
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            for fmt, fn in (
+                ("md", fetch_report.render_report),
+                ("txt", fetch_report.render_report_text),
+                ("html", fetch_report.render_report_html),
+                ("json", fetch_report.render_report_json),
+            ):
+                expected = fn(
+                    data,
+                    search_length=[2],
+                    exclude_search_length=[0],
+                )
+                flags = (
+                    [
+                        "--search-length",
+                        "2",
+                        "--exclude-search-length",
+                        "0",
+                    ],
+                    ["--search-length=2", "--exclude-search-length=0"],
+                )
+                for extra in flags:
+                    with self.subTest(fmt=fmt, extra=extra):
+                        rc, stdout, stderr, _ = self._run(
+                            [
+                                "--input-json",
+                                str(path),
+                                "--format",
+                                fmt,
+                                "--stdout",
+                                *extra,
+                            ],
+                            td,
+                        )
+                        self.assertEqual(rc, 0, stderr)
+                        self.assertEqual(
+                            stdout, expected.rstrip("\n") + "\n"
+                        )
+                rc, stdout, stderr, _ = self._run(
+                    [
+                        "--input-json",
+                        str(path),
+                        "--check",
+                        "--format",
+                        fmt,
+                        *flags[1],
+                    ],
+                    td,
+                )
+                self.assertEqual(rc, 0, stderr)
+                summary = json.loads(stdout)
+                self.assertEqual(summary["discussions_total"], 4)
+                self.assertEqual(summary["discussions_rendered"], 4)
+                self.assertEqual(summary["search_length"], [2])
+                self.assertEqual(summary["exclude_search_length"], [0])
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--check",
+                    "--format",
+                    "json",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            self.assertNotIn("search_length", summary)
+            self.assertNotIn("exclude_search_length", summary)
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--check",
+                    "--format",
+                    "json",
+                    "--search-length",
+                    "0",
+                    "--search-length=5",
+                    "--search-length",
+                    "0",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            self.assertEqual(summary["search_length"], [0, 5, 0])
+            self.assertEqual(summary["discussions_total"], 4)
+            self.assertNotIn("exclude_search_length", summary)
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--format",
+                    "json",
+                    "--stdout",
+                    "--exclude-search-length",
+                    "2",
+                    "--exclude-search-length=5",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            parsed = json.loads(stdout)
+            self.assertEqual(parsed["exclude_search_length"], [2, 5])
+            self.assertEqual(parsed["discussions_total"], 4)
+            self.assertNotIn("search_length", parsed)
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--check",
+                    "--search-length=3",
+                    "--exclude-search-length=5",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            self.assertEqual(summary["search_length"], [3])
+            self.assertEqual(summary["exclude_search_length"], [5])
+            self.assertEqual(summary["discussions_total"], 3)
+            self.assertFalse((Path(td) / "report.json").exists())
+
+    def test_invalid_cli_and_function_values(self):
+        data = self._data()
+        cases = []
+        for flag in ("--search-length", "--exclude-search-length"):
+            cases += [
+                [flag, "-1"],
+                [f"{flag}=-1"],
+                [flag, "100001"],
+                [f"{flag}=100001"],
+                [flag, "abc"],
+                [f"{flag}=abc"],
+                [flag, "1.5"],
+                [flag, "+1"],
+                [flag, " 2"],
+                [f"{flag}=2 "],
+                [flag, ""],
+                [f"{flag}="],
+                [flag],
+                [flag, "--toc"],
+            ]
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            for extra in cases:
+                with self.subTest(extra=extra):
+                    rc, stdout, stderr, _ = self._run(
+                        ["--input-json", str(path), *extra], td
+                    )
+                    self.assertEqual(rc, 1)
+                    self.assertEqual(stdout, "")
+                    lines = stderr.splitlines()
+                    self.assertTrue(lines[0].startswith("error: "))
+                    self.assertIn("usage:", stderr)
+                    self.assertNotIn("Traceback", stderr)
+                    self.assertIn(extra[0].split("=", 1)[0], lines[0])
+                    self.assertFalse((Path(td) / "report.md").exists())
+            for extra in (
+                ["--search-length", "1", "--search-length=2"],
+                ["--exclude-search-length=0", "--exclude-search-length", "100000"],
+            ):
+                with self.subTest(valid_repeat=extra):
+                    rc, stdout, stderr, _ = self._run(
+                        [
+                            "--input-json",
+                            str(path),
+                            "--check",
+                            "--format",
+                            "json",
+                            *extra,
+                        ],
+                        td,
+                    )
+                    self.assertEqual(rc, 0, stderr)
+                    self.assertTrue(json.loads(stdout)["ok"])
+        report = fetch_report.render_report(data)
+        invalid = (
+            {"search_length": -1},
+            {"exclude_search_length": 100001},
+            {"search_length": "2"},
+            {"exclude_search_length": 2},
+            {"search_length": []},
+            {"exclude_search_length": [True]},
+            {"search_length": [2.0]},
+            {"exclude_search_length": [2, -1]},
+            {"search_length": [2, 100001]},
+        )
+        for fn in (
+            fetch_report.render_report,
+            fetch_report.render_report_text,
+            fetch_report.render_report_html,
+            fetch_report.render_report_json,
+        ):
+            for kw in invalid:
+                with self.subTest(fn=fn.__name__, kw=kw):
+                    with self.assertRaises(ValueError):
+                        fn(data, **kw)
+        for kw in invalid:
+            with self.subTest(fn="summarize_report", kw=kw):
+                with self.assertRaises(ValueError):
+                    fetch_report.summarize_report(data, report, **kw)
+
+    def test_usage_and_readme_document_search_length_filters(self):
+        for flag in ("--search-length", "--exclude-search-length"):
+            self.assertIn(f"{flag} N", fetch_report.USAGE)
+            self.assertIn(f"{flag}=N", fetch_report.USAGE)
+        self.assertIn("0-100000", fetch_report.USAGE)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        for name in (
+            "--search-length",
+            "--exclude-search-length",
+            "search_length",
+            "exclude_search_length",
+        ):
+            self.assertIn(name, readme)
+
+
+class ExcludeSearchLengthFilterTests(unittest.TestCase):
+    _run = OfflineInputTests._run
+    _data = SearchLengthFilterTests._data
+    _input = SearchLengthFilterTests._input
+    _ids = SearchLengthFilterTests._ids
+
+    def test_exclude_across_fields_any_match_and_non_matching_kept(self):
+        data = self._data()
+        self.assertEqual(
+            self._ids(data, exclude_search_length=[2]),
+            [2, 4, 6, 7, 8, 10],
+        )
+        self.assertEqual(
+            self._ids(data, exclude_search_length=[3]),
+            [2, 3, 5, 7, 8, 9],
+        )
+        self.assertEqual(
+            self._ids(data, exclude_search_length=[5]),
+            [0, 3, 5, 6, 7, 8, 9, 10],
+        )
+        self.assertEqual(
+            self._ids(data, exclude_search_length=[6]),
+            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+        )
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data, exclude_search_length=[2]
+            )
+        )
+        self.assertEqual(parsed["discussions_total"], 6)
+        self.assertEqual(parsed["exclude_search_length"], [2])
+        md = fetch_report.render_report(data, exclude_search_length=[2])
+        self.assertIn("### gggg", md)
+        self.assertNotIn("### aa", md)
+        txt = fetch_report.render_report_text(
+            data, exclude_search_length=[3]
+        )
+        self.assertIn("gggg · hhhhh", txt)
+        self.assertNotIn("aa · bbb", txt)
+        html = fetch_report.render_report_html(
+            data, exclude_search_length=[5]
+        )
+        self.assertIn("<h3>aa · bbb</h3>", html)
+        self.assertNotIn("gggg · hhhhh", html)
+
+    def test_length_zero_missing_and_non_string_fields_kept(self):
+        data = self._data()
+        self.assertEqual(
+            self._ids(data, exclude_search_length=[0]),
+            [0, 1, 2, 4, 5, 6, 7, 8, 9, 10],
+        )
+        ids_zero = self._ids(data, exclude_search_length=[0])
+        self.assertIn(8, ids_zero)
+        self.assertNotIn(3, ids_zero)
+        ids_two = self._ids(data, exclude_search_length=[2])
+        self.assertIn(8, ids_two)
+        self.assertIn(6, ids_two)
+        self.assertIn(7, ids_two)
+        ids_three = self._ids(data, exclude_search_length=[3])
+        self.assertIn(8, ids_three)
+        self.assertIn(7, ids_three)
+        self.assertNotIn(6, ids_three)
+        self.assertEqual(
+            self._ids(
+                data,
+                search_length=[0, 4],
+                exclude_search_length=[0],
+            ),
+            [0, 2, 4, 7, 10],
+        )
+
+    def test_repeatable_or_combines_with_search_length_and_other_filters(self):
+        data = self._data()
+        self.assertEqual(
+            self._ids(data, exclude_search_length=[2, 5]),
+            [6, 7, 8, 10],
+        )
+        self.assertEqual(
+            self._ids(data, exclude_search_length=[2, 2]),
+            self._ids(data, exclude_search_length=[2]),
+        )
+        self.assertEqual(
+            self._ids(
+                data,
+                search_length=[3],
+                exclude_search_length=[5],
+            ),
+            [0, 6, 10],
+        )
+        self.assertEqual(
+            self._ids(
+                data,
+                search_length=[2, 3],
+                exclude_search_length=[3],
+            ),
+            [3, 5, 9],
+        )
+        self.assertEqual(
+            self._ids(
+                data,
+                exclude_search_length=[5],
+                phase=["bbb", "kkk"],
+            ),
+            [0],
+        )
+        self.assertEqual(
+            self._ids(
+                data,
+                exclude_search_length=[3],
+                phase=["hhh", "zzz"],
+            ),
+            [],
+        )
+        self.assertEqual(
+            self._ids(
+                data,
+                exclude_search_length=[2],
+                persona_contains=["gg"],
+            ),
+            [2],
+        )
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data, exclude_search_length=[2, 5, 2]
+            )
+        )
+        self.assertEqual(parsed["exclude_search_length"], [2, 5, 2])
+        self.assertEqual(parsed["discussions_total"], 4)
+
+    def test_applied_before_dedupe_sort_reverse_offset_and_cap(self):
+        data = {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {"persona": "pa", "phase": "x", "content": "foo"},
+                {"persona": "pa", "phase": "x", "content": "foo"},
+                {"persona": "pb", "phase": "y", "content": "food"},
+                {"persona": "pc", "phase": "y", "content": "abc"},
+                {"persona": "pd", "phase": "z", "content": "xy"},
+                {"persona": "pe", "phase": "z", "content": "cat"},
+            ],
+        }
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data,
+                exclude_search_length=[4],
+                dedupe_discussions=True,
+                sort_discussions="persona",
+                reverse_discussions=True,
+                discussion_offset=1,
+                max_discussions=1,
+            )
+        )
+        self.assertEqual(parsed["discussions_total"], 4)
+        self.assertEqual(parsed["discussions_rendered"], 1)
+        self.assertEqual(
+            [d["persona"] for d in parsed["discussions"]], ["pd"]
+        )
+        self.assertEqual(parsed["exclude_search_length"], [4])
+        md = fetch_report.render_report(
+            data,
+            exclude_search_length=[4],
+            dedupe_discussions=True,
+            sort_discussions="persona",
+            reverse_discussions=True,
+            discussion_offset=1,
+            max_discussions=1,
+        )
+        self.assertIn("### pd", md)
+        self.assertNotIn("### pb", md)
+        self.assertNotIn("### pe", md)
+        self.assertIn("（另有 3 条记录未渲染）", md)
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--check",
+                    "--format",
+                    "json",
+                    "--exclude-search-length",
+                    "4",
+                    "--dedupe-discussions",
+                    "--sort-discussions=persona",
+                    "--reverse-discussions",
+                    "--discussion-offset=1",
+                    "--max-discussions",
+                    "1",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            self.assertEqual(summary["discussions_total"], 4)
+            self.assertEqual(summary["discussions_rendered"], 1)
+            self.assertEqual(summary["exclude_search_length"], [4])
+
+
 if __name__ == "__main__":
     unittest.main()

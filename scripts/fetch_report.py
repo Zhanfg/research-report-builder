@@ -628,6 +628,8 @@ def _filter_discussions(
     exclude_persona_length=None,
     exclude_phase_length=None,
     exclude_content_length=None,
+    search_length=None,
+    exclude_search_length=None,
     persona_contains=None,
     phase_contains=None,
     exclude_persona_contains=None,
@@ -686,6 +688,10 @@ def _filter_discussions(
     Exclude-length values are OR-ed within a dimension and AND-ed across
     dimensions (drop if any enabled dimension matches); missing or non-string
     fields are never excluded and an empty string has length 0.
+    Search-length values match when any string raw persona, phase, or content
+    field has a length equal to any listed value; exclude-search-length drops
+    when any such field matches. Missing or non-string fields never match and
+    are never excluded.
     """
     if (
         persona is None
@@ -730,6 +736,8 @@ def _filter_discussions(
         and exclude_persona_length is None
         and exclude_phase_length is None
         and exclude_content_length is None
+        and search_length is None
+        and exclude_search_length is None
     ):
         return discussions
     persona_values = set(persona) if persona is not None else None
@@ -766,6 +774,14 @@ def _filter_discussions(
     exclude_content_length_values = (
         set(exclude_content_length)
         if exclude_content_length is not None
+        else None
+    )
+    search_length_values = (
+        set(search_length) if search_length is not None else None
+    )
+    exclude_search_length_values = (
+        set(exclude_search_length)
+        if exclude_search_length is not None
         else None
     )
     search_terms = (
@@ -1132,6 +1148,28 @@ def _filter_discussions(
                 and len(raw_content) in exclude_content_length_values
             ):
                 continue
+        if (
+            search_length_values is not None
+            or exclude_search_length_values is not None
+        ):
+            raw_lengths = [
+                len(raw)
+                for raw in (
+                    d.get("persona"),
+                    d.get("phase"),
+                    d.get("content"),
+                )
+                if isinstance(raw, str)
+            ]
+            if search_length_values is not None and not any(
+                length in search_length_values for length in raw_lengths
+            ):
+                continue
+            if exclude_search_length_values is not None and any(
+                length in exclude_search_length_values
+                for length in raw_lengths
+            ):
+                continue
         filtered.append(d)
     return filtered
 
@@ -1169,6 +1207,8 @@ def render_report(
     exclude_persona_length=None,
     exclude_phase_length=None,
     exclude_content_length=None,
+    search_length=None,
+    exclude_search_length=None,
     persona_contains=None,
     phase_contains=None,
     exclude_persona_contains=None,
@@ -1307,6 +1347,12 @@ def render_report(
     exclude_content_length = validate_exact_length_filter_values(
         exclude_content_length, "exclude_content_length"
     )
+    search_length = validate_exact_length_filter_values(
+        search_length, "search_length"
+    )
+    exclude_search_length = validate_exact_length_filter_values(
+        exclude_search_length, "exclude_search_length"
+    )
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _dedupe_discussions(
@@ -1336,6 +1382,8 @@ def render_report(
                 exclude_persona_length,
                 exclude_phase_length,
                 exclude_content_length,
+                search_length,
+                exclude_search_length,
                 persona_contains,
                 phase_contains,
                 exclude_persona_contains,
@@ -1464,6 +1512,8 @@ def render_report_text(
     exclude_persona_length=None,
     exclude_phase_length=None,
     exclude_content_length=None,
+    search_length=None,
+    exclude_search_length=None,
     persona_contains=None,
     phase_contains=None,
     exclude_persona_contains=None,
@@ -1602,6 +1652,12 @@ def render_report_text(
     exclude_content_length = validate_exact_length_filter_values(
         exclude_content_length, "exclude_content_length"
     )
+    search_length = validate_exact_length_filter_values(
+        search_length, "search_length"
+    )
+    exclude_search_length = validate_exact_length_filter_values(
+        exclude_search_length, "exclude_search_length"
+    )
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _dedupe_discussions(
@@ -1631,6 +1687,8 @@ def render_report_text(
                 exclude_persona_length,
                 exclude_phase_length,
                 exclude_content_length,
+                search_length,
+                exclude_search_length,
                 persona_contains,
                 phase_contains,
                 exclude_persona_contains,
@@ -1770,6 +1828,8 @@ def render_report_html(
     exclude_persona_length=None,
     exclude_phase_length=None,
     exclude_content_length=None,
+    search_length=None,
+    exclude_search_length=None,
     persona_contains=None,
     phase_contains=None,
     exclude_persona_contains=None,
@@ -1908,6 +1968,12 @@ def render_report_html(
     exclude_content_length = validate_exact_length_filter_values(
         exclude_content_length, "exclude_content_length"
     )
+    search_length = validate_exact_length_filter_values(
+        search_length, "search_length"
+    )
+    exclude_search_length = validate_exact_length_filter_values(
+        exclude_search_length, "exclude_search_length"
+    )
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _dedupe_discussions(
@@ -1937,6 +2003,8 @@ def render_report_html(
                 exclude_persona_length,
                 exclude_phase_length,
                 exclude_content_length,
+                search_length,
+                exclude_search_length,
                 persona_contains,
                 phase_contains,
                 exclude_persona_contains,
@@ -2109,6 +2177,8 @@ def render_report_json(
     exclude_persona_length=None,
     exclude_phase_length=None,
     exclude_content_length=None,
+    search_length=None,
+    exclude_search_length=None,
     persona_contains=None,
     phase_contains=None,
     exclude_persona_contains=None,
@@ -2232,6 +2302,8 @@ def render_report_json(
     exclude_persona_length_provided = exclude_persona_length is not None
     exclude_phase_length_provided = exclude_phase_length is not None
     exclude_content_length_provided = exclude_content_length is not None
+    search_length_provided = search_length is not None
+    exclude_search_length_provided = exclude_search_length is not None
     min_content_length = validate_min_content_length(min_content_length)
     max_content_length = validate_max_content_length(max_content_length)
     validate_content_length_bounds(min_content_length, max_content_length)
@@ -2258,6 +2330,12 @@ def render_report_json(
     )
     exclude_content_length = validate_exact_length_filter_values(
         exclude_content_length, "exclude_content_length"
+    )
+    search_length = validate_exact_length_filter_values(
+        search_length, "search_length"
+    )
+    exclude_search_length = validate_exact_length_filter_values(
+        exclude_search_length, "exclude_search_length"
     )
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
@@ -2288,6 +2366,8 @@ def render_report_json(
                 exclude_persona_length,
                 exclude_phase_length,
                 exclude_content_length,
+                search_length,
+                exclude_search_length,
                 persona_contains,
                 phase_contains,
                 exclude_persona_contains,
@@ -2439,6 +2519,10 @@ def render_report_json(
         report["exclude_phase_length"] = exclude_phase_length
     if exclude_content_length_provided:
         report["exclude_content_length"] = exclude_content_length
+    if search_length_provided:
+        report["search_length"] = search_length
+    if exclude_search_length_provided:
+        report["exclude_search_length"] = exclude_search_length
     return json.dumps(report, ensure_ascii=False, indent=2)
 
 
@@ -2476,6 +2560,8 @@ def summarize_report(
     exclude_persona_length=None,
     exclude_phase_length=None,
     exclude_content_length=None,
+    search_length=None,
+    exclude_search_length=None,
     persona_contains=None,
     phase_contains=None,
     exclude_persona_contains=None,
@@ -2604,6 +2690,8 @@ def summarize_report(
     exclude_persona_length_provided = exclude_persona_length is not None
     exclude_phase_length_provided = exclude_phase_length is not None
     exclude_content_length_provided = exclude_content_length is not None
+    search_length_provided = search_length is not None
+    exclude_search_length_provided = exclude_search_length is not None
     min_content_length = validate_min_content_length(min_content_length)
     max_content_length = validate_max_content_length(max_content_length)
     validate_content_length_bounds(min_content_length, max_content_length)
@@ -2630,6 +2718,12 @@ def summarize_report(
     )
     exclude_content_length = validate_exact_length_filter_values(
         exclude_content_length, "exclude_content_length"
+    )
+    search_length = validate_exact_length_filter_values(
+        search_length, "search_length"
+    )
+    exclude_search_length = validate_exact_length_filter_values(
+        exclude_search_length, "exclude_search_length"
     )
     discussions = data.get("discussions", []) if isinstance(data, dict) else []
     dict_discussions = (
@@ -2665,6 +2759,8 @@ def summarize_report(
                 exclude_persona_length,
                 exclude_phase_length,
                 exclude_content_length,
+                search_length,
+                exclude_search_length,
                 persona_contains,
                 phase_contains,
                 exclude_persona_contains,
@@ -2795,6 +2891,10 @@ def summarize_report(
         summary["exclude_phase_length"] = exclude_phase_length
     if exclude_content_length_provided:
         summary["exclude_content_length"] = exclude_content_length
+    if search_length_provided:
+        summary["search_length"] = search_length
+    if exclude_search_length_provided:
+        summary["exclude_search_length"] = exclude_search_length
     return summary
 
 
@@ -3254,6 +3354,26 @@ options:
                        filters using AND before dedupe, sorting, offset and
                        --max-discussions; also accepts
                        --exclude-content-length=N)
+  --search-length N    only render discussions where any string raw
+                       persona, phase, or content field length exactly
+                       equals N (0-100000 inclusive; repeatable, multiple
+                       values are OR-ed; missing or non-string fields never
+                       match; empty string has length 0; raw length without
+                       whitespace folding or --max-body-chars truncation;
+                       combines with all other filters using AND before
+                       dedupe, sorting, reversal, offset and
+                       --max-discussions; also accepts --search-length=N)
+  --exclude-search-length N
+                       exclude discussions where any string raw persona,
+                       phase, or content field length exactly equals N
+                       (0-100000 inclusive; repeatable, multiple values are
+                       OR-ed, any match excludes; missing or non-string
+                       fields are never excluded; empty string has length 0;
+                       raw length without whitespace folding or
+                       --max-body-chars truncation; combines with all other
+                       filters using AND before dedupe, sorting, reversal,
+                       offset and --max-discussions; also accepts
+                       --exclude-search-length=N)
   --stdout             write the rendered output to stdout instead of
                        creating report.md, report.html, report.txt, or
                        report.json
@@ -3330,6 +3450,8 @@ def _parse_args(args):
     exclude_persona_length_filter = []
     exclude_phase_length_filter = []
     exclude_content_length_filter = []
+    search_length_filter = []
+    exclude_search_length_filter = []
     i = 0
     while i < len(args):
         arg = args[i]
@@ -4244,6 +4366,8 @@ def _parse_args(args):
             "--exclude-persona-length",
             "--exclude-phase-length",
             "--exclude-content-length",
+            "--search-length",
+            "--exclude-search-length",
         ):
             flag = arg
             if i + 1 >= len(args) or not args[i + 1] or args[i + 1].startswith("--"):
@@ -4268,8 +4392,12 @@ def _parse_args(args):
                 exclude_persona_length_filter.append(value)
             elif flag == "--exclude-phase-length":
                 exclude_phase_length_filter.append(value)
-            else:
+            elif flag == "--exclude-content-length":
                 exclude_content_length_filter.append(value)
+            elif flag == "--search-length":
+                search_length_filter.append(value)
+            else:
+                exclude_search_length_filter.append(value)
             i += 2
         elif (
             arg.startswith("--persona-length=")
@@ -4278,6 +4406,8 @@ def _parse_args(args):
             or arg.startswith("--exclude-persona-length=")
             or arg.startswith("--exclude-phase-length=")
             or arg.startswith("--exclude-content-length=")
+            or arg.startswith("--search-length=")
+            or arg.startswith("--exclude-search-length=")
         ):
             flag, raw = arg.split("=", 1)
             if not raw:
@@ -4301,8 +4431,12 @@ def _parse_args(args):
                 exclude_persona_length_filter.append(value)
             elif flag == "--exclude-phase-length":
                 exclude_phase_length_filter.append(value)
-            else:
+            elif flag == "--exclude-content-length":
                 exclude_content_length_filter.append(value)
+            elif flag == "--search-length":
+                search_length_filter.append(value)
+            else:
+                exclude_search_length_filter.append(value)
             i += 1
         elif arg == "--output":
             if i + 1 >= len(args) or not args[i + 1] or args[i + 1].startswith("--"):
@@ -4414,6 +4548,8 @@ def _parse_args(args):
         exclude_persona_length_filter or None,
         exclude_phase_length_filter or None,
         exclude_content_length_filter or None,
+        search_length_filter or None,
+        exclude_search_length_filter or None,
         persona_contains_filter or None,
         phase_contains_filter or None,
         persona_starts_with_filter or None,
@@ -4478,6 +4614,8 @@ def main(argv=None) -> int:
             requested_exclude_persona_length,
             requested_exclude_phase_length,
             requested_exclude_content_length,
+            requested_search_length,
+            requested_exclude_search_length,
             requested_persona_contains,
             requested_phase_contains,
             requested_persona_starts_with,
@@ -4577,6 +4715,8 @@ def main(argv=None) -> int:
                 exclude_persona_length=requested_exclude_persona_length,
                 exclude_phase_length=requested_exclude_phase_length,
                 exclude_content_length=requested_exclude_content_length,
+                search_length=requested_search_length,
+                exclude_search_length=requested_exclude_search_length,
                 persona_contains=requested_persona_contains,
                 phase_contains=requested_phase_contains,
                 persona_starts_with=requested_persona_starts_with,
@@ -4649,6 +4789,8 @@ def main(argv=None) -> int:
                 exclude_persona_length=requested_exclude_persona_length,
                 exclude_phase_length=requested_exclude_phase_length,
                 exclude_content_length=requested_exclude_content_length,
+                search_length=requested_search_length,
+                exclude_search_length=requested_exclude_search_length,
                 persona_contains=requested_persona_contains,
                 phase_contains=requested_phase_contains,
                 persona_starts_with=requested_persona_starts_with,
@@ -4720,6 +4862,8 @@ def main(argv=None) -> int:
                 exclude_persona_length=requested_exclude_persona_length,
                 exclude_phase_length=requested_exclude_phase_length,
                 exclude_content_length=requested_exclude_content_length,
+                search_length=requested_search_length,
+                exclude_search_length=requested_exclude_search_length,
                 persona_contains=requested_persona_contains,
                 phase_contains=requested_phase_contains,
                 persona_starts_with=requested_persona_starts_with,
@@ -4792,6 +4936,8 @@ def main(argv=None) -> int:
                 exclude_persona_length=requested_exclude_persona_length,
                 exclude_phase_length=requested_exclude_phase_length,
                 exclude_content_length=requested_exclude_content_length,
+                search_length=requested_search_length,
+                exclude_search_length=requested_exclude_search_length,
                 persona_contains=requested_persona_contains,
                 phase_contains=requested_phase_contains,
                 persona_starts_with=requested_persona_starts_with,
@@ -4865,6 +5011,8 @@ def main(argv=None) -> int:
                 exclude_persona_length=requested_exclude_persona_length,
                 exclude_phase_length=requested_exclude_phase_length,
                 exclude_content_length=requested_exclude_content_length,
+                search_length=requested_search_length,
+                exclude_search_length=requested_exclude_search_length,
                 persona_contains=requested_persona_contains,
                 phase_contains=requested_phase_contains,
                 persona_starts_with=requested_persona_starts_with,
