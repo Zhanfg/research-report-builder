@@ -673,6 +673,8 @@ def _filter_discussions(
     exclude_content_length=None,
     search_length=None,
     exclude_search_length=None,
+    search_word_count=None,
+    exclude_search_word_count=None,
     persona_contains=None,
     phase_contains=None,
     exclude_persona_contains=None,
@@ -737,6 +739,10 @@ def _filter_discussions(
     any string raw persona, phase, or content field has a length equal to any
     listed value; exclude-search-length drops when any such field matches.
     Missing or non-string fields never match and are never excluded.
+    Search-word-count values match when any string raw persona, phase, or
+    content field has a whitespace-split word count (str.split()) equal to any
+    listed value; exclude-search-word-count drops when any such field matches.
+    Missing or non-string fields never match and are never excluded.
     """
     if (
         persona is None
@@ -787,6 +793,8 @@ def _filter_discussions(
         and exclude_content_length is None
         and search_length is None
         and exclude_search_length is None
+        and search_word_count is None
+        and exclude_search_word_count is None
     ):
         return discussions
     persona_values = set(persona) if persona is not None else None
@@ -831,6 +839,14 @@ def _filter_discussions(
     exclude_search_length_values = (
         set(exclude_search_length)
         if exclude_search_length is not None
+        else None
+    )
+    search_word_count_values = (
+        set(search_word_count) if search_word_count is not None else None
+    )
+    exclude_search_word_count_values = (
+        set(exclude_search_word_count)
+        if exclude_search_word_count is not None
         else None
     )
     search_terms = (
@@ -1283,6 +1299,29 @@ def _filter_discussions(
                 for length in raw_lengths
             ):
                 continue
+        if (
+            search_word_count_values is not None
+            or exclude_search_word_count_values is not None
+        ):
+            raw_word_counts = [
+                len(raw.split())
+                for raw in (
+                    d.get("persona"),
+                    d.get("phase"),
+                    d.get("content"),
+                )
+                if isinstance(raw, str)
+            ]
+            if search_word_count_values is not None and not any(
+                count in search_word_count_values
+                for count in raw_word_counts
+            ):
+                continue
+            if exclude_search_word_count_values is not None and any(
+                count in exclude_search_word_count_values
+                for count in raw_word_counts
+            ):
+                continue
         filtered.append(d)
     return filtered
 
@@ -1326,6 +1365,8 @@ def render_report(
     exclude_content_length=None,
     search_length=None,
     exclude_search_length=None,
+    search_word_count=None,
+    exclude_search_word_count=None,
     persona_contains=None,
     phase_contains=None,
     exclude_persona_contains=None,
@@ -1479,6 +1520,12 @@ def render_report(
     exclude_search_length = validate_exact_length_filter_values(
         exclude_search_length, "exclude_search_length"
     )
+    search_word_count = validate_exact_length_filter_values(
+        search_word_count, "search_word_count"
+    )
+    exclude_search_word_count = validate_exact_length_filter_values(
+        exclude_search_word_count, "exclude_search_word_count"
+    )
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _dedupe_discussions(
@@ -1514,6 +1561,8 @@ def render_report(
                 exclude_content_length,
                 search_length,
                 exclude_search_length,
+                search_word_count,
+                exclude_search_word_count,
                 persona_contains,
                 phase_contains,
                 exclude_persona_contains,
@@ -1648,6 +1697,8 @@ def render_report_text(
     exclude_content_length=None,
     search_length=None,
     exclude_search_length=None,
+    search_word_count=None,
+    exclude_search_word_count=None,
     persona_contains=None,
     phase_contains=None,
     exclude_persona_contains=None,
@@ -1801,6 +1852,12 @@ def render_report_text(
     exclude_search_length = validate_exact_length_filter_values(
         exclude_search_length, "exclude_search_length"
     )
+    search_word_count = validate_exact_length_filter_values(
+        search_word_count, "search_word_count"
+    )
+    exclude_search_word_count = validate_exact_length_filter_values(
+        exclude_search_word_count, "exclude_search_word_count"
+    )
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _dedupe_discussions(
@@ -1836,6 +1893,8 @@ def render_report_text(
                 exclude_content_length,
                 search_length,
                 exclude_search_length,
+                search_word_count,
+                exclude_search_word_count,
                 persona_contains,
                 phase_contains,
                 exclude_persona_contains,
@@ -1981,6 +2040,8 @@ def render_report_html(
     exclude_content_length=None,
     search_length=None,
     exclude_search_length=None,
+    search_word_count=None,
+    exclude_search_word_count=None,
     persona_contains=None,
     phase_contains=None,
     exclude_persona_contains=None,
@@ -2134,6 +2195,12 @@ def render_report_html(
     exclude_search_length = validate_exact_length_filter_values(
         exclude_search_length, "exclude_search_length"
     )
+    search_word_count = validate_exact_length_filter_values(
+        search_word_count, "search_word_count"
+    )
+    exclude_search_word_count = validate_exact_length_filter_values(
+        exclude_search_word_count, "exclude_search_word_count"
+    )
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _dedupe_discussions(
@@ -2169,6 +2236,8 @@ def render_report_html(
                 exclude_content_length,
                 search_length,
                 exclude_search_length,
+                search_word_count,
+                exclude_search_word_count,
                 persona_contains,
                 phase_contains,
                 exclude_persona_contains,
@@ -2347,6 +2416,8 @@ def render_report_json(
     exclude_content_length=None,
     search_length=None,
     exclude_search_length=None,
+    search_word_count=None,
+    exclude_search_word_count=None,
     persona_contains=None,
     phase_contains=None,
     exclude_persona_contains=None,
@@ -2480,6 +2551,10 @@ def render_report_json(
     exclude_content_length_provided = exclude_content_length is not None
     search_length_provided = search_length is not None
     exclude_search_length_provided = exclude_search_length is not None
+    search_word_count_provided = search_word_count is not None
+    exclude_search_word_count_provided = (
+        exclude_search_word_count is not None
+    )
     min_content_length = validate_min_content_length(min_content_length)
     max_content_length = validate_max_content_length(max_content_length)
     validate_content_length_bounds(min_content_length, max_content_length)
@@ -2516,6 +2591,12 @@ def render_report_json(
     exclude_search_length = validate_exact_length_filter_values(
         exclude_search_length, "exclude_search_length"
     )
+    search_word_count = validate_exact_length_filter_values(
+        search_word_count, "search_word_count"
+    )
+    exclude_search_word_count = validate_exact_length_filter_values(
+        exclude_search_word_count, "exclude_search_word_count"
+    )
     r, discussions = _validate_report_data(data)
     discussions = _sort_discussions(
         _dedupe_discussions(
@@ -2551,6 +2632,8 @@ def render_report_json(
                 exclude_content_length,
                 search_length,
                 exclude_search_length,
+                search_word_count,
+                exclude_search_word_count,
                 persona_contains,
                 phase_contains,
                 exclude_persona_contains,
@@ -2714,6 +2797,10 @@ def render_report_json(
         report["search_length"] = search_length
     if exclude_search_length_provided:
         report["exclude_search_length"] = exclude_search_length
+    if search_word_count_provided:
+        report["search_word_count"] = search_word_count
+    if exclude_search_word_count_provided:
+        report["exclude_search_word_count"] = exclude_search_word_count
     return json.dumps(report, ensure_ascii=False, indent=2)
 
 
@@ -2757,6 +2844,8 @@ def summarize_report(
     exclude_content_length=None,
     search_length=None,
     exclude_search_length=None,
+    search_word_count=None,
+    exclude_search_word_count=None,
     persona_contains=None,
     phase_contains=None,
     exclude_persona_contains=None,
@@ -2895,6 +2984,10 @@ def summarize_report(
     exclude_content_length_provided = exclude_content_length is not None
     search_length_provided = search_length is not None
     exclude_search_length_provided = exclude_search_length is not None
+    search_word_count_provided = search_word_count is not None
+    exclude_search_word_count_provided = (
+        exclude_search_word_count is not None
+    )
     min_content_length = validate_min_content_length(min_content_length)
     max_content_length = validate_max_content_length(max_content_length)
     validate_content_length_bounds(min_content_length, max_content_length)
@@ -2930,6 +3023,12 @@ def summarize_report(
     )
     exclude_search_length = validate_exact_length_filter_values(
         exclude_search_length, "exclude_search_length"
+    )
+    search_word_count = validate_exact_length_filter_values(
+        search_word_count, "search_word_count"
+    )
+    exclude_search_word_count = validate_exact_length_filter_values(
+        exclude_search_word_count, "exclude_search_word_count"
     )
     discussions = data.get("discussions", []) if isinstance(data, dict) else []
     dict_discussions = (
@@ -2971,6 +3070,8 @@ def summarize_report(
                 exclude_content_length,
                 search_length,
                 exclude_search_length,
+                search_word_count,
+                exclude_search_word_count,
                 persona_contains,
                 phase_contains,
                 exclude_persona_contains,
@@ -3113,6 +3214,10 @@ def summarize_report(
         summary["search_length"] = search_length
     if exclude_search_length_provided:
         summary["exclude_search_length"] = exclude_search_length
+    if search_word_count_provided:
+        summary["search_word_count"] = search_word_count
+    if exclude_search_word_count_provided:
+        summary["exclude_search_word_count"] = exclude_search_word_count
     return summary
 
 
@@ -3610,6 +3715,28 @@ options:
                        filters using AND before dedupe, sorting, reversal,
                        offset and --max-discussions; also accepts
                        --exclude-search-length=N)
+  --search-word-count N
+                       only render discussions where any string raw
+                       persona, phase, or content field has a
+                       whitespace-split word count (Python str.split()
+                       semantics) exactly equal to N (0-100000 inclusive;
+                       repeatable, multiple values are OR-ed; missing or
+                       non-string fields never match; empty or
+                       whitespace-only string has word count 0; combines
+                       with all other filters using AND before dedupe,
+                       sorting, reversal, offset and --max-discussions;
+                       also accepts --search-word-count=N)
+  --exclude-search-word-count N
+                       exclude discussions where any string raw persona,
+                       phase, or content field has a whitespace-split word
+                       count (Python str.split() semantics) exactly equal
+                       to N (0-100000 inclusive; repeatable, multiple values
+                       are OR-ed, any match excludes; missing or non-string
+                       fields are never excluded; empty or whitespace-only
+                       string has word count 0; combines with all other
+                       filters using AND before dedupe, sorting, reversal,
+                       offset and --max-discussions; also accepts
+                       --exclude-search-word-count=N)
   --min-search-length N
                        only render discussions where any string raw
                        persona, phase, or content field length is at least
@@ -3714,6 +3841,8 @@ def _parse_args(args):
     exclude_content_length_filter = []
     search_length_filter = []
     exclude_search_length_filter = []
+    search_word_count_filter = []
+    exclude_search_word_count_filter = []
     i = 0
     while i < len(args):
         arg = args[i]
@@ -4740,6 +4869,8 @@ def _parse_args(args):
             "--exclude-content-length",
             "--search-length",
             "--exclude-search-length",
+            "--search-word-count",
+            "--exclude-search-word-count",
         ):
             flag = arg
             if i + 1 >= len(args) or not args[i + 1] or args[i + 1].startswith("--"):
@@ -4768,8 +4899,12 @@ def _parse_args(args):
                 exclude_content_length_filter.append(value)
             elif flag == "--search-length":
                 search_length_filter.append(value)
-            else:
+            elif flag == "--exclude-search-length":
                 exclude_search_length_filter.append(value)
+            elif flag == "--search-word-count":
+                search_word_count_filter.append(value)
+            else:
+                exclude_search_word_count_filter.append(value)
             i += 2
         elif (
             arg.startswith("--persona-length=")
@@ -4780,6 +4915,8 @@ def _parse_args(args):
             or arg.startswith("--exclude-content-length=")
             or arg.startswith("--search-length=")
             or arg.startswith("--exclude-search-length=")
+            or arg.startswith("--search-word-count=")
+            or arg.startswith("--exclude-search-word-count=")
         ):
             flag, raw = arg.split("=", 1)
             if not raw:
@@ -4807,8 +4944,12 @@ def _parse_args(args):
                 exclude_content_length_filter.append(value)
             elif flag == "--search-length":
                 search_length_filter.append(value)
-            else:
+            elif flag == "--exclude-search-length":
                 exclude_search_length_filter.append(value)
+            elif flag == "--search-word-count":
+                search_word_count_filter.append(value)
+            else:
+                exclude_search_word_count_filter.append(value)
             i += 1
         elif arg == "--output":
             if i + 1 >= len(args) or not args[i + 1] or args[i + 1].startswith("--"):
@@ -4934,6 +5075,8 @@ def _parse_args(args):
         exclude_content_length_filter or None,
         search_length_filter or None,
         exclude_search_length_filter or None,
+        search_word_count_filter or None,
+        exclude_search_word_count_filter or None,
         persona_contains_filter or None,
         phase_contains_filter or None,
         persona_starts_with_filter or None,
@@ -5004,6 +5147,8 @@ def main(argv=None) -> int:
             requested_exclude_content_length,
             requested_search_length,
             requested_exclude_search_length,
+            requested_search_word_count,
+            requested_exclude_search_word_count,
             requested_persona_contains,
             requested_phase_contains,
             requested_persona_starts_with,
@@ -5111,6 +5256,10 @@ def main(argv=None) -> int:
                 exclude_content_length=requested_exclude_content_length,
                 search_length=requested_search_length,
                 exclude_search_length=requested_exclude_search_length,
+                search_word_count=requested_search_word_count,
+                exclude_search_word_count=(
+                    requested_exclude_search_word_count
+                ),
                 persona_contains=requested_persona_contains,
                 phase_contains=requested_phase_contains,
                 persona_starts_with=requested_persona_starts_with,
@@ -5191,6 +5340,10 @@ def main(argv=None) -> int:
                 exclude_content_length=requested_exclude_content_length,
                 search_length=requested_search_length,
                 exclude_search_length=requested_exclude_search_length,
+                search_word_count=requested_search_word_count,
+                exclude_search_word_count=(
+                    requested_exclude_search_word_count
+                ),
                 persona_contains=requested_persona_contains,
                 phase_contains=requested_phase_contains,
                 persona_starts_with=requested_persona_starts_with,
@@ -5270,6 +5423,10 @@ def main(argv=None) -> int:
                 exclude_content_length=requested_exclude_content_length,
                 search_length=requested_search_length,
                 exclude_search_length=requested_exclude_search_length,
+                search_word_count=requested_search_word_count,
+                exclude_search_word_count=(
+                    requested_exclude_search_word_count
+                ),
                 persona_contains=requested_persona_contains,
                 phase_contains=requested_phase_contains,
                 persona_starts_with=requested_persona_starts_with,
@@ -5350,6 +5507,10 @@ def main(argv=None) -> int:
                 exclude_content_length=requested_exclude_content_length,
                 search_length=requested_search_length,
                 exclude_search_length=requested_exclude_search_length,
+                search_word_count=requested_search_word_count,
+                exclude_search_word_count=(
+                    requested_exclude_search_word_count
+                ),
                 persona_contains=requested_persona_contains,
                 phase_contains=requested_phase_contains,
                 persona_starts_with=requested_persona_starts_with,
@@ -5431,6 +5592,10 @@ def main(argv=None) -> int:
                 exclude_content_length=requested_exclude_content_length,
                 search_length=requested_search_length,
                 exclude_search_length=requested_exclude_search_length,
+                search_word_count=requested_search_word_count,
+                exclude_search_word_count=(
+                    requested_exclude_search_word_count
+                ),
                 persona_contains=requested_persona_contains,
                 phase_contains=requested_phase_contains,
                 persona_starts_with=requested_persona_starts_with,
