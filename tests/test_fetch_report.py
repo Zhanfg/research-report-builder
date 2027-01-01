@@ -15560,5 +15560,477 @@ class SearchWordCountBoundsFilterTests(unittest.TestCase):
             self.assertIn(name, readme)
 
 
+class ContentWordCountBoundsFilterTests(unittest.TestCase):
+    _run = OfflineInputTests._run
+
+    def _data(self):
+        return {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {
+                    "id": 0,
+                    "persona": "a b c d",
+                    "phase": "e f g h",
+                    "content": "one",
+                },
+                {"id": 1, "content": "one two"},
+                {"id": 2, "content": " one   two\tthree "},
+                {"id": 3, "content": ""},
+                {"id": 4, "content": "   \n\t "},
+                {"id": 5, "content": "a b c d"},
+                {"id": 6, "persona": "x y z"},
+                {"id": 7, "content": 123},
+                {"id": 8, "content": None},
+                {"id": 9, "content": "one two three four five"},
+                {"id": 10, "content": "  x  y "},
+                {"id": 11, "content": ["x", "y"]},
+                {"id": 12, "content": "x"},
+            ],
+        }
+
+    def _input(self, td, data):
+        path = Path(td) / "input.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return path
+
+    def _ids(self, data, **kw):
+        return [
+            d["id"]
+            for d in fetch_report._filter_discussions(
+                data["discussions"], **kw
+            )
+        ]
+
+    def test_content_only_min_max_both_and_zero_bounds(self):
+        data = self._data()
+        self.assertEqual(
+            self._ids(data, min_content_word_count=2),
+            [1, 2, 5, 9, 10],
+        )
+        self.assertEqual(
+            self._ids(data, max_content_word_count=2),
+            [0, 1, 3, 4, 10, 12],
+        )
+        self.assertEqual(
+            self._ids(data, max_content_word_count=0), [3, 4]
+        )
+        self.assertEqual(
+            self._ids(data, min_content_word_count=0),
+            [0, 1, 2, 3, 4, 5, 9, 10, 12],
+        )
+        self.assertEqual(
+            self._ids(
+                data, min_content_word_count=0, max_content_word_count=0
+            ),
+            [3, 4],
+        )
+        self.assertEqual(
+            self._ids(
+                data, min_content_word_count=2, max_content_word_count=3
+            ),
+            [1, 2, 10],
+        )
+        self.assertEqual(
+            self._ids(
+                data, min_content_word_count=3, max_content_word_count=4
+            ),
+            [2, 5],
+        )
+        self.assertEqual(
+            self._ids(data, min_content_word_count=4), [5, 9]
+        )
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data, min_content_word_count=0
+            )
+        )
+        self.assertEqual(parsed["min_content_word_count"], 0)
+        self.assertNotIn("max_content_word_count", parsed)
+        md = fetch_report.render_report(data, min_content_word_count=2)
+        self.assertIn("### ? · ?", md)
+        self.assertNotIn("\n\none\n\n", md)
+        txt = fetch_report.render_report_text(
+            data, max_content_word_count=0
+        )
+        self.assertIn("（无内容）", txt)
+        self.assertNotIn("one", txt)
+        html = fetch_report.render_report_html(
+            data,
+            min_content_word_count=2,
+            max_content_word_count=2,
+        )
+        self.assertIn("one two", html)
+        self.assertNotIn("one two three", html)
+
+    def test_missing_non_string_and_whitespace_split_semantics(self):
+        data = self._data()
+        for kw in (
+            {"min_content_word_count": 0},
+            {"max_content_word_count": 5},
+            {
+                "min_content_word_count": 0,
+                "max_content_word_count": 100000,
+            },
+            {
+                "min_content_word_count": 0,
+                "max_content_word_count": 0,
+            },
+        ):
+            with self.subTest(kw=kw):
+                ids = self._ids(data, **kw)
+                for missing in (6, 7, 8, 11):
+                    self.assertNotIn(missing, ids)
+        self.assertEqual(
+            self._ids(
+                data, min_content_word_count=3, max_content_word_count=3
+            ),
+            [2],
+        )
+        raw = {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {"persona": "pp", "phase": "q", "content": "v  v  v"},
+                {"persona": "pp", "phase": "q", "content": "v v v"},
+            ],
+        }
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                raw,
+                min_content_word_count=3,
+                max_content_word_count=3,
+                max_body_chars=1,
+            )
+        )
+        self.assertEqual(parsed["discussions_total"], 2)
+        self.assertEqual(
+            parsed["discussions"][0]["content"], "v…（已截断）"
+        )
+        md = fetch_report.render_report(
+            raw,
+            min_content_word_count=3,
+            max_content_word_count=3,
+            max_body_chars=1,
+        )
+        self.assertEqual(md.count("### pp · q"), 2)
+
+    def test_combined_with_other_filters_dedupe_sort_reverse_offset_cap(self):
+        data = self._data()
+        self.assertEqual(
+            self._ids(
+                data,
+                min_content_word_count=1,
+                max_content_word_count=1,
+                content_word_count=[1],
+            ),
+            [0, 12],
+        )
+        self.assertEqual(
+            self._ids(
+                data,
+                min_content_word_count=2,
+                max_content_word_count=3,
+                content_contains=["two"],
+                exclude_content_word_count=[3],
+            ),
+            [1],
+        )
+        data = {
+            "ok": True,
+            "research": {"project_name": "P"},
+            "discussions": [
+                {"persona": "pa", "phase": "x", "content": "foo bar"},
+                {"persona": "pa", "phase": "x", "content": "foo bar"},
+                {
+                    "persona": "pb",
+                    "phase": "y",
+                    "content": "foo bar baz",
+                },
+                {"persona": "pc", "phase": "y", "content": "a b c d"},
+                {"persona": "pd", "phase": "z", "content": "cat"},
+                {
+                    "persona": "pe",
+                    "phase": "z",
+                    "content": "cat dog bird",
+                },
+                {"persona": "pf", "phase": "z"},
+                {"persona": "pg", "phase": "z", "content": 123},
+            ],
+        }
+        kw = {
+            "min_content_word_count": 2,
+            "max_content_word_count": 3,
+            "dedupe_discussions": True,
+            "sort_discussions": "persona",
+            "reverse_discussions": True,
+            "discussion_offset": 1,
+            "max_discussions": 1,
+        }
+        parsed = json.loads(fetch_report.render_report_json(data, **kw))
+        self.assertEqual(parsed["discussions_total"], 3)
+        self.assertEqual(parsed["discussions_rendered"], 1)
+        self.assertEqual(
+            [d["persona"] for d in parsed["discussions"]], ["pb"]
+        )
+        self.assertEqual(parsed["min_content_word_count"], 2)
+        self.assertEqual(parsed["max_content_word_count"], 3)
+        md = fetch_report.render_report(data, **kw)
+        self.assertIn("### pb · y", md)
+        self.assertNotIn("### pa · x", md)
+        self.assertIn("（另有 2 条记录未渲染）", md)
+
+    def test_formats_echo_check_and_unset_byte_identical(self):
+        data = self._data()
+        plain = fetch_report.render_report_json(data)
+        parsed = json.loads(plain)
+        self.assertNotIn("min_content_word_count", parsed)
+        self.assertNotIn("max_content_word_count", parsed)
+        self.assertEqual(
+            plain,
+            fetch_report.render_report_json(
+                data,
+                min_content_word_count=None,
+                max_content_word_count=None,
+            ),
+        )
+        for fn in (
+            fetch_report.render_report,
+            fetch_report.render_report_text,
+            fetch_report.render_report_html,
+        ):
+            self.assertEqual(
+                fn(data),
+                fn(
+                    data,
+                    min_content_word_count=None,
+                    max_content_word_count=None,
+                ),
+            )
+        summary = fetch_report.summarize_report(
+            data, fetch_report.render_report(data)
+        )
+        self.assertNotIn("min_content_word_count", summary)
+        self.assertNotIn("max_content_word_count", summary)
+        parsed = json.loads(
+            fetch_report.render_report_json(
+                data, max_content_word_count=3
+            )
+        )
+        self.assertEqual(parsed["max_content_word_count"], 3)
+        self.assertNotIn("min_content_word_count", parsed)
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            for fmt, fn in (
+                ("md", fetch_report.render_report),
+                ("txt", fetch_report.render_report_text),
+                ("html", fetch_report.render_report_html),
+                ("json", fetch_report.render_report_json),
+            ):
+                expected = fn(
+                    data,
+                    min_content_word_count=1,
+                    max_content_word_count=3,
+                )
+                flags = (
+                    [
+                        "--min-content-word-count",
+                        "1",
+                        "--max-content-word-count",
+                        "3",
+                    ],
+                    [
+                        "--min-content-word-count=1",
+                        "--max-content-word-count=3",
+                    ],
+                )
+                for extra in flags:
+                    with self.subTest(fmt=fmt, extra=extra):
+                        rc, stdout, stderr, _ = self._run(
+                            [
+                                "--input-json",
+                                str(path),
+                                "--format",
+                                fmt,
+                                "--stdout",
+                                *extra,
+                            ],
+                            td,
+                        )
+                        self.assertEqual(rc, 0, stderr)
+                        self.assertEqual(
+                            stdout, expected.rstrip("\n") + "\n"
+                        )
+                rc, stdout, stderr, _ = self._run(
+                    [
+                        "--input-json",
+                        str(path),
+                        "--check",
+                        "--format",
+                        fmt,
+                        *flags[1],
+                    ],
+                    td,
+                )
+                self.assertEqual(rc, 0, stderr)
+                summary = json.loads(stdout)
+                self.assertEqual(summary["discussions_total"], 5)
+                self.assertEqual(summary["discussions_rendered"], 5)
+                self.assertEqual(summary["min_content_word_count"], 1)
+                self.assertEqual(summary["max_content_word_count"], 3)
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--check",
+                    "--format",
+                    "json",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            self.assertNotIn("min_content_word_count", summary)
+            self.assertNotIn("max_content_word_count", summary)
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--check",
+                    "--format",
+                    "json",
+                    "--min-content-word-count=0",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            summary = json.loads(stdout)
+            self.assertEqual(summary["min_content_word_count"], 0)
+            self.assertNotIn("max_content_word_count", summary)
+            rc, stdout, stderr, _ = self._run(
+                [
+                    "--input-json",
+                    str(path),
+                    "--format",
+                    "json",
+                    "--stdout",
+                    "--max-content-word-count",
+                    "3",
+                ],
+                td,
+            )
+            self.assertEqual(rc, 0, stderr)
+            parsed = json.loads(stdout)
+            self.assertEqual(parsed["max_content_word_count"], 3)
+            self.assertNotIn("min_content_word_count", parsed)
+            self.assertFalse((Path(td) / "report.json").exists())
+
+    def test_invalid_duplicate_and_min_gt_max_values(self):
+        data = self._data()
+        cases = []
+        for flag in (
+            "--min-content-word-count",
+            "--max-content-word-count",
+        ):
+            cases += [
+                [flag, "-1"],
+                [f"{flag}=-1"],
+                [flag, "100001"],
+                [f"{flag}=100001"],
+                [flag, "abc"],
+                [f"{flag}=abc"],
+                [flag, "1.5"],
+                [flag, "+1"],
+                [flag, " 2"],
+                [f"{flag}=2 "],
+                [flag, ""],
+                [f"{flag}="],
+                [flag],
+                [flag, "--toc"],
+            ]
+        cases += [
+            [
+                "--min-content-word-count",
+                "1",
+                "--min-content-word-count=2",
+            ],
+            [
+                "--max-content-word-count=1",
+                "--max-content-word-count",
+                "2",
+            ],
+            [
+                "--min-content-word-count",
+                "5",
+                "--max-content-word-count",
+                "4",
+            ],
+            [
+                "--min-content-word-count=5",
+                "--max-content-word-count=4",
+            ],
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            path = self._input(td, data)
+            for extra in cases:
+                with self.subTest(extra=extra):
+                    rc, stdout, stderr, _ = self._run(
+                        ["--input-json", str(path), *extra], td
+                    )
+                    self.assertEqual(rc, 1)
+                    self.assertEqual(stdout, "")
+                    lines = stderr.splitlines()
+                    self.assertTrue(lines[0].startswith("error: "))
+                    self.assertIn("usage:", stderr)
+                    self.assertNotIn("Traceback", stderr)
+                    self.assertIn("content-word-count", lines[0])
+                    self.assertFalse((Path(td) / "report.md").exists())
+                    self.assertFalse((Path(td) / "report.json").exists())
+        report = fetch_report.render_report(data)
+        invalid = (
+            {"min_content_word_count": -1},
+            {"max_content_word_count": 100001},
+            {"min_content_word_count": "2"},
+            {"max_content_word_count": 2.0},
+            {"min_content_word_count": True},
+            {"max_content_word_count": False},
+            {
+                "min_content_word_count": 5,
+                "max_content_word_count": 4,
+            },
+        )
+        for fn in (
+            fetch_report.render_report,
+            fetch_report.render_report_text,
+            fetch_report.render_report_html,
+            fetch_report.render_report_json,
+        ):
+            for kw in invalid:
+                with self.subTest(fn=fn.__name__, kw=kw):
+                    with self.assertRaises(ValueError):
+                        fn(data, **kw)
+        for kw in invalid:
+            with self.subTest(fn="summarize_report", kw=kw):
+                with self.assertRaises(ValueError):
+                    fetch_report.summarize_report(data, report, **kw)
+
+    def test_usage_and_readme_document_content_word_count_bounds(self):
+        for flag in (
+            "--min-content-word-count",
+            "--max-content-word-count",
+        ):
+            self.assertIn(f"{flag} N", fetch_report.USAGE)
+            self.assertIn(f"{flag}=N", fetch_report.USAGE)
+        self.assertIn("0-100000", fetch_report.USAGE)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        for name in (
+            "--min-content-word-count",
+            "--max-content-word-count",
+            "min_content_word_count",
+            "max_content_word_count",
+        ):
+            self.assertIn(name, readme)
+
+
 if __name__ == "__main__":
     unittest.main()

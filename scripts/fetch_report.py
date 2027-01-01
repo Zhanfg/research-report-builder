@@ -45,6 +45,7 @@ MAX_PERSONA_LENGTH_LIMIT = 100000
 MAX_PHASE_LENGTH_LIMIT = 100000
 MAX_SEARCH_LENGTH_LIMIT = 100000
 MAX_SEARCH_WORD_COUNT_LIMIT = 100000
+MAX_CONTENT_WORD_COUNT_LIMIT = 100000
 TRUNCATION_MARKER = "…（已截断）"
 
 _WHITESPACE_CONTROL_RE = re.compile(r"[\s\x00-\x1f\x7f-\x9f]+")
@@ -534,6 +535,50 @@ def validate_search_word_count_bounds(
         )
 
 
+def validate_min_content_word_count(value):
+    """Validate an optional minimum content word count of 0..100000."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(
+            "min_content_word_count must be an integer between 0 and 100000"
+        )
+    if value < 0 or value > MAX_CONTENT_WORD_COUNT_LIMIT:
+        raise ValueError(
+            "min_content_word_count must be between 0 and 100000"
+        )
+    return value
+
+
+def validate_max_content_word_count(value):
+    """Validate an optional maximum content word count of 0..100000."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(
+            "max_content_word_count must be an integer between 0 and 100000"
+        )
+    if value < 0 or value > MAX_CONTENT_WORD_COUNT_LIMIT:
+        raise ValueError(
+            "max_content_word_count must be between 0 and 100000"
+        )
+    return value
+
+
+def validate_content_word_count_bounds(
+    min_content_word_count, max_content_word_count
+):
+    """Reject a minimum content word count greater than a maximum one."""
+    if (
+        min_content_word_count is not None
+        and max_content_word_count is not None
+        and min_content_word_count > max_content_word_count
+    ):
+        raise ValueError(
+            "min_content_word_count must not exceed max_content_word_count"
+        )
+
+
 def validate_exact_length_filter_values(value, name: str):
     """Validate an optional exact-length filter list of integers 0..100000."""
     if value is None:
@@ -712,6 +757,8 @@ def _filter_discussions(
     max_search_length=None,
     min_search_word_count=None,
     max_search_word_count=None,
+    min_content_word_count=None,
+    max_content_word_count=None,
     persona_length=None,
     phase_length=None,
     content_length=None,
@@ -800,6 +847,9 @@ def _filter_discussions(
     content field has a whitespace-split word count (str.split()) satisfying
     both set bounds for that same field; missing or non-string fields never
     satisfy them.
+    Content-word-count bounds match when the raw content string has a
+    whitespace-split word count (str.split()) satisfying both set bounds;
+    missing or non-string content never matches.
     """
     if (
         persona is None
@@ -826,6 +876,8 @@ def _filter_discussions(
         and max_search_length is None
         and min_search_word_count is None
         and max_search_word_count is None
+        and min_content_word_count is None
+        and max_content_word_count is None
         and persona_length is None
         and phase_length is None
         and content_length is None
@@ -1414,6 +1466,24 @@ def _filter_discussions(
             ):
                 continue
         if (
+            min_content_word_count is not None
+            or max_content_word_count is not None
+        ):
+            raw_content = d.get("content")
+            if not isinstance(raw_content, str):
+                continue
+            raw_content_word_count = len(raw_content.split())
+            if (
+                min_content_word_count is not None
+                and raw_content_word_count < min_content_word_count
+            ):
+                continue
+            if (
+                max_content_word_count is not None
+                and raw_content_word_count > max_content_word_count
+            ):
+                continue
+        if (
             min_search_word_count is not None
             or max_search_word_count is not None
         ):
@@ -1477,6 +1547,8 @@ def render_report(
     max_search_length=None,
     min_search_word_count=None,
     max_search_word_count=None,
+    min_content_word_count=None,
+    max_content_word_count=None,
     persona_length=None,
     phase_length=None,
     content_length=None,
@@ -1627,6 +1699,15 @@ def render_report(
     validate_search_word_count_bounds(
         min_search_word_count, max_search_word_count
     )
+    min_content_word_count = validate_min_content_word_count(
+        min_content_word_count
+    )
+    max_content_word_count = validate_max_content_word_count(
+        max_content_word_count
+    )
+    validate_content_word_count_bounds(
+        min_content_word_count, max_content_word_count
+    )
     persona_length = validate_exact_length_filter_values(
         persona_length, "persona_length"
     )
@@ -1692,6 +1773,8 @@ def render_report(
                 max_search_length,
                 min_search_word_count,
                 max_search_word_count,
+                min_content_word_count,
+                max_content_word_count,
                 persona_length,
                 phase_length,
                 content_length,
@@ -1832,6 +1915,8 @@ def render_report_text(
     max_search_length=None,
     min_search_word_count=None,
     max_search_word_count=None,
+    min_content_word_count=None,
+    max_content_word_count=None,
     persona_length=None,
     phase_length=None,
     content_length=None,
@@ -1982,6 +2067,15 @@ def render_report_text(
     validate_search_word_count_bounds(
         min_search_word_count, max_search_word_count
     )
+    min_content_word_count = validate_min_content_word_count(
+        min_content_word_count
+    )
+    max_content_word_count = validate_max_content_word_count(
+        max_content_word_count
+    )
+    validate_content_word_count_bounds(
+        min_content_word_count, max_content_word_count
+    )
     persona_length = validate_exact_length_filter_values(
         persona_length, "persona_length"
     )
@@ -2047,6 +2141,8 @@ def render_report_text(
                 max_search_length,
                 min_search_word_count,
                 max_search_word_count,
+                min_content_word_count,
+                max_content_word_count,
                 persona_length,
                 phase_length,
                 content_length,
@@ -2198,6 +2294,8 @@ def render_report_html(
     max_search_length=None,
     min_search_word_count=None,
     max_search_word_count=None,
+    min_content_word_count=None,
+    max_content_word_count=None,
     persona_length=None,
     phase_length=None,
     content_length=None,
@@ -2348,6 +2446,15 @@ def render_report_html(
     validate_search_word_count_bounds(
         min_search_word_count, max_search_word_count
     )
+    min_content_word_count = validate_min_content_word_count(
+        min_content_word_count
+    )
+    max_content_word_count = validate_max_content_word_count(
+        max_content_word_count
+    )
+    validate_content_word_count_bounds(
+        min_content_word_count, max_content_word_count
+    )
     persona_length = validate_exact_length_filter_values(
         persona_length, "persona_length"
     )
@@ -2413,6 +2520,8 @@ def render_report_html(
                 max_search_length,
                 min_search_word_count,
                 max_search_word_count,
+                min_content_word_count,
+                max_content_word_count,
                 persona_length,
                 phase_length,
                 content_length,
@@ -2597,6 +2706,8 @@ def render_report_json(
     max_search_length=None,
     min_search_word_count=None,
     max_search_word_count=None,
+    min_content_word_count=None,
+    max_content_word_count=None,
     persona_length=None,
     phase_length=None,
     content_length=None,
@@ -2736,6 +2847,8 @@ def render_report_json(
     max_search_provided = max_search_length is not None
     min_search_word_count_provided = min_search_word_count is not None
     max_search_word_count_provided = max_search_word_count is not None
+    min_content_word_count_provided = min_content_word_count is not None
+    max_content_word_count_provided = max_content_word_count is not None
     persona_length_provided = persona_length is not None
     phase_length_provided = phase_length is not None
     content_length_provided = content_length is not None
@@ -2772,6 +2885,15 @@ def render_report_json(
     )
     validate_search_word_count_bounds(
         min_search_word_count, max_search_word_count
+    )
+    min_content_word_count = validate_min_content_word_count(
+        min_content_word_count
+    )
+    max_content_word_count = validate_max_content_word_count(
+        max_content_word_count
+    )
+    validate_content_word_count_bounds(
+        min_content_word_count, max_content_word_count
     )
     persona_length = validate_exact_length_filter_values(
         persona_length, "persona_length"
@@ -2838,6 +2960,8 @@ def render_report_json(
                 max_search_length,
                 min_search_word_count,
                 max_search_word_count,
+                min_content_word_count,
+                max_content_word_count,
                 persona_length,
                 phase_length,
                 content_length,
@@ -3001,6 +3125,10 @@ def render_report_json(
         report["min_search_word_count"] = min_search_word_count
     if max_search_word_count_provided:
         report["max_search_word_count"] = max_search_word_count
+    if min_content_word_count_provided:
+        report["min_content_word_count"] = min_content_word_count
+    if max_content_word_count_provided:
+        report["max_content_word_count"] = max_content_word_count
     if persona_length_provided:
         report["persona_length"] = persona_length
     if phase_length_provided:
@@ -3062,6 +3190,8 @@ def summarize_report(
     max_search_length=None,
     min_search_word_count=None,
     max_search_word_count=None,
+    min_content_word_count=None,
+    max_content_word_count=None,
     persona_length=None,
     phase_length=None,
     content_length=None,
@@ -3206,6 +3336,8 @@ def summarize_report(
     max_search_provided = max_search_length is not None
     min_search_word_count_provided = min_search_word_count is not None
     max_search_word_count_provided = max_search_word_count is not None
+    min_content_word_count_provided = min_content_word_count is not None
+    max_content_word_count_provided = max_content_word_count is not None
     persona_length_provided = persona_length is not None
     phase_length_provided = phase_length is not None
     content_length_provided = content_length is not None
@@ -3242,6 +3374,15 @@ def summarize_report(
     )
     validate_search_word_count_bounds(
         min_search_word_count, max_search_word_count
+    )
+    min_content_word_count = validate_min_content_word_count(
+        min_content_word_count
+    )
+    max_content_word_count = validate_max_content_word_count(
+        max_content_word_count
+    )
+    validate_content_word_count_bounds(
+        min_content_word_count, max_content_word_count
     )
     persona_length = validate_exact_length_filter_values(
         persona_length, "persona_length"
@@ -3313,6 +3454,8 @@ def summarize_report(
                 max_search_length,
                 min_search_word_count,
                 max_search_word_count,
+                min_content_word_count,
+                max_content_word_count,
                 persona_length,
                 phase_length,
                 content_length,
@@ -3455,6 +3598,10 @@ def summarize_report(
         summary["min_search_word_count"] = min_search_word_count
     if max_search_word_count_provided:
         summary["max_search_word_count"] = max_search_word_count
+    if min_content_word_count_provided:
+        summary["min_content_word_count"] = min_content_word_count
+    if max_content_word_count_provided:
+        summary["max_content_word_count"] = max_content_word_count
     if persona_length_provided:
         summary["persona_length"] = persona_length
     if phase_length_provided:
@@ -4068,6 +4215,30 @@ options:
                        filters using AND before dedupe, sorting, reversal,
                        offset and --max-discussions; also accepts
                        --max-search-word-count=N)
+  --min-content-word-count N
+                       only render discussions whose raw content is a
+                       string with a whitespace-split word count (Python
+                       str.split() semantics) of at least N (0-100000
+                       inclusive, combined with --max-content-word-count;
+                       missing or non-string content never matches; empty
+                       or whitespace-only string has word count 0; raw word
+                       count without whitespace folding or --max-body-chars
+                       truncation; combines with all other filters using
+                       AND before dedupe, sorting, reversal, offset and
+                       --max-discussions; also accepts
+                       --min-content-word-count=N)
+  --max-content-word-count N
+                       only render discussions whose raw content is a
+                       string with a whitespace-split word count (Python
+                       str.split() semantics) of at most N (0-100000
+                       inclusive, combined with --min-content-word-count;
+                       missing or non-string content never matches; empty
+                       or whitespace-only string has word count 0; raw word
+                       count without whitespace folding or --max-body-chars
+                       truncation; combines with all other filters using
+                       AND before dedupe, sorting, reversal, offset and
+                       --max-discussions; also accepts
+                       --max-content-word-count=N)
   --stdout             write the rendered output to stdout instead of
                        creating report.md, report.html, report.txt, or
                        report.json
@@ -4144,6 +4315,8 @@ def _parse_args(args):
     max_search_length = None
     min_search_word_count = None
     max_search_word_count = None
+    min_content_word_count = None
+    max_content_word_count = None
     persona_length_filter = []
     phase_length_filter = []
     content_length_filter = []
@@ -5257,6 +5430,98 @@ def _parse_args(args):
                     "--max-search-word-count must be an integer between 0 and 100000"
                 ) from exc
             i += 1
+        elif arg == "--min-content-word-count":
+            if (
+                i + 1 >= len(args)
+                or not args[i + 1]
+                or args[i + 1].startswith("--")
+            ):
+                raise ValueError("--min-content-word-count requires a value")
+            if min_content_word_count is not None:
+                raise ValueError(
+                    "--min-content-word-count specified more than once"
+                )
+            raw = args[i + 1]
+            if not re.fullmatch(r"-?[0-9]+", raw):
+                raise ValueError(
+                    "--min-content-word-count must be an integer between 0 and 100000"
+                )
+            try:
+                min_content_word_count = validate_min_content_word_count(
+                    int(raw)
+                )
+            except ValueError as exc:
+                raise ValueError(
+                    "--min-content-word-count must be an integer between 0 and 100000"
+                ) from exc
+            i += 2
+        elif arg.startswith("--min-content-word-count="):
+            if min_content_word_count is not None:
+                raise ValueError(
+                    "--min-content-word-count specified more than once"
+                )
+            raw = arg.split("=", 1)[1]
+            if not raw:
+                raise ValueError("--min-content-word-count requires a value")
+            if not re.fullmatch(r"-?[0-9]+", raw):
+                raise ValueError(
+                    "--min-content-word-count must be an integer between 0 and 100000"
+                )
+            try:
+                min_content_word_count = validate_min_content_word_count(
+                    int(raw)
+                )
+            except ValueError as exc:
+                raise ValueError(
+                    "--min-content-word-count must be an integer between 0 and 100000"
+                ) from exc
+            i += 1
+        elif arg == "--max-content-word-count":
+            if (
+                i + 1 >= len(args)
+                or not args[i + 1]
+                or args[i + 1].startswith("--")
+            ):
+                raise ValueError("--max-content-word-count requires a value")
+            if max_content_word_count is not None:
+                raise ValueError(
+                    "--max-content-word-count specified more than once"
+                )
+            raw = args[i + 1]
+            if not re.fullmatch(r"-?[0-9]+", raw):
+                raise ValueError(
+                    "--max-content-word-count must be an integer between 0 and 100000"
+                )
+            try:
+                max_content_word_count = validate_max_content_word_count(
+                    int(raw)
+                )
+            except ValueError as exc:
+                raise ValueError(
+                    "--max-content-word-count must be an integer between 0 and 100000"
+                ) from exc
+            i += 2
+        elif arg.startswith("--max-content-word-count="):
+            if max_content_word_count is not None:
+                raise ValueError(
+                    "--max-content-word-count specified more than once"
+                )
+            raw = arg.split("=", 1)[1]
+            if not raw:
+                raise ValueError("--max-content-word-count requires a value")
+            if not re.fullmatch(r"-?[0-9]+", raw):
+                raise ValueError(
+                    "--max-content-word-count must be an integer between 0 and 100000"
+                )
+            try:
+                max_content_word_count = validate_max_content_word_count(
+                    int(raw)
+                )
+            except ValueError as exc:
+                raise ValueError(
+                    "--max-content-word-count must be an integer between 0 and 100000"
+                ) from exc
+            i += 1
         elif arg in (
             "--persona-length",
             "--phase-length",
@@ -5446,6 +5711,14 @@ def _parse_args(args):
         raise ValueError(
             "--min-search-word-count must not exceed --max-search-word-count"
         )
+    if (
+        min_content_word_count is not None
+        and max_content_word_count is not None
+        and min_content_word_count > max_content_word_count
+    ):
+        raise ValueError(
+            "--min-content-word-count must not exceed --max-content-word-count"
+        )
     return (
         input_json,
         positionals,
@@ -5486,6 +5759,8 @@ def _parse_args(args):
         max_search_length,
         min_search_word_count,
         max_search_word_count,
+        min_content_word_count,
+        max_content_word_count,
         persona_length_filter or None,
         phase_length_filter or None,
         content_length_filter or None,
@@ -5562,6 +5837,8 @@ def main(argv=None) -> int:
             requested_max_search_length,
             requested_min_search_word_count,
             requested_max_search_word_count,
+            requested_min_content_word_count,
+            requested_max_content_word_count,
             requested_persona_length,
             requested_phase_length,
             requested_content_length,
@@ -5675,6 +5952,8 @@ def main(argv=None) -> int:
                 max_search_length=requested_max_search_length,
                 min_search_word_count=requested_min_search_word_count,
                 max_search_word_count=requested_max_search_word_count,
+                min_content_word_count=requested_min_content_word_count,
+                max_content_word_count=requested_max_content_word_count,
                 persona_length=requested_persona_length,
                 phase_length=requested_phase_length,
                 content_length=requested_content_length,
@@ -5765,6 +6044,8 @@ def main(argv=None) -> int:
                 max_search_length=requested_max_search_length,
                 min_search_word_count=requested_min_search_word_count,
                 max_search_word_count=requested_max_search_word_count,
+                min_content_word_count=requested_min_content_word_count,
+                max_content_word_count=requested_max_content_word_count,
                 persona_length=requested_persona_length,
                 phase_length=requested_phase_length,
                 content_length=requested_content_length,
@@ -5854,6 +6135,8 @@ def main(argv=None) -> int:
                 max_search_length=requested_max_search_length,
                 min_search_word_count=requested_min_search_word_count,
                 max_search_word_count=requested_max_search_word_count,
+                min_content_word_count=requested_min_content_word_count,
+                max_content_word_count=requested_max_content_word_count,
                 persona_length=requested_persona_length,
                 phase_length=requested_phase_length,
                 content_length=requested_content_length,
@@ -5944,6 +6227,8 @@ def main(argv=None) -> int:
                 max_search_length=requested_max_search_length,
                 min_search_word_count=requested_min_search_word_count,
                 max_search_word_count=requested_max_search_word_count,
+                min_content_word_count=requested_min_content_word_count,
+                max_content_word_count=requested_max_content_word_count,
                 persona_length=requested_persona_length,
                 phase_length=requested_phase_length,
                 content_length=requested_content_length,
@@ -6035,6 +6320,8 @@ def main(argv=None) -> int:
                 max_search_length=requested_max_search_length,
                 min_search_word_count=requested_min_search_word_count,
                 max_search_word_count=requested_max_search_word_count,
+                min_content_word_count=requested_min_content_word_count,
+                max_content_word_count=requested_max_content_word_count,
                 persona_length=requested_persona_length,
                 phase_length=requested_phase_length,
                 content_length=requested_content_length,
